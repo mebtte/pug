@@ -1,0 +1,15 @@
+[Unit]
+Description=Pug Linux management panel
+After=network.target dbus.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pug
+ExecStart=/opt/pug/pug serve
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

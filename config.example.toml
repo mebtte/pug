@@ -1,0 +1,17 @@
+[http]
+# Bind to the loopback interface by default. Use a reverse proxy for HTTPS.
+host = "127.0.0.1"
+port = 9527
+# URL prefix, e.g. "/admin/pug/". Forward this path unchanged through the proxy.
+base_path = "/"
+# IP addresses or CIDRs of reverse proxies that set the forwarding headers.
+trusted_proxies = []
+
+[proxy]
+# Empty fields inherit HTTP_PROXY, HTTPS_PROXY and NO_PROXY, respectively.
+http = ""
+https = ""
+no_proxy = ""
+
+[log]
+level = "info"

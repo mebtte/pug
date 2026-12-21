@@ -1,0 +1,73 @@
+@font-face {
+  font-family: Manrope;
+  src: url('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  --ink: #292622;
+  --muted: #756f68;
+  --line: #eae7e2;
+  --brand: #ac501e;
+  --brand-tint: #fff1e3;
+  --surface: #f8f8f6;
+  --green: #18785e;
+}
+
+body {
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, p, dl, dd {
+  margin: 0;
+}
+
+h1 {
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+svg { flex-shrink: 0; }
+
+.mantine-InputWrapper-label {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.mantine-Input-input {
+  border-color: #dcd9d3;
+  border-radius: 10px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.mantine-Input-input:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px #bb591a18;
+}
+
+.mantine-Button-root {
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.mantine-Alert-root {
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 48em) {
+  .mantine-Input-input { font-size: 16px; }
+}

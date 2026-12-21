@@ -1,0 +1,38 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 28px;
+  line-height: 1;
+  color: #362821;
+  font-weight: 800;
+  letter-spacing: -1.4px;
+}
+
+.pending {
+  min-height: 170px;
+  display: grid;
+  place-items: center;
+}
+
+.pageHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-bottom: 22px;
+}
+
+.panel {
+  background: white;
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 4px #2d241505;
+  border-radius: 16px;
+  padding: 26px;
+  min-width: 0;
+}
+
+@media (max-width: 48em) {
+  .pageHeader { margin-bottom: 12px; }
+  .panel { padding: 19px; }
+}

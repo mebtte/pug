@@ -1,0 +1,7 @@
+/target/
+/build/
+/web/dist/
+/web/node_modules/
+/.dev/
+.DS_Store
+*.pem

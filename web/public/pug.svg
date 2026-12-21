@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 144" fill="none" stroke="#392821" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+  <title>Pug</title>
+  <defs>
+    <g id="ear">
+      <path d="M45 19Q31 8 20 17C9 25 0 46 4 56C7 66 16 71 22 65C30 57 28 39 45 19Z" fill="#45332e"/>
+      <path d="M12 48Q16 30 29 24" stroke="#745549" stroke-width="5"/>
+    </g>
+    <g id="eye">
+      <path d="M31 80C23 64 38 49 52 53Q66 55 69 69Q71 78 64 89Q47 102 31 80" stroke="none" fill="#865941"/>
+      <ellipse cx="49" cy="73" rx="14" ry="15" fill="#fff4e7"/>
+      <ellipse cx="52" cy="72" rx="12" ry="14" stroke="none" fill="#271f1c"/>
+      <path d="M25 92Q31 94 37 92" stroke="#e6976b" stroke-width="6"/>
+    </g>
+  </defs>
+  <path d="M15 79Q16 8 80 7Q144 8 145 79C159 105 135 131 80 132C25 131 1 105 15 79Z" fill="#edb76e"/>
+  <path d="M17 82C21 62 22 27 67 21Q113 10 133 65Q124 51 113 50C93 47 93 63 80 63C67 63 66 50 48 51Q31 51 17 82Z" fill="#ffda99" stroke="none"/>
+  <path d="M18 83C21 97 50 105 80 105C110 105 140 97 142 83C154 109 125 130 80 130C34 130 6 110 18 83Z" fill="#ffd798" stroke="none"/>
+  <use href="#ear"/>
+  <use href="#ear" transform="translate(160) scale(-1 1)"/>
+  <path d="M55 31Q61 32 66 29C73 24 87 24 94 29Q99 32 105 31M68 43Q80 37 92 43" stroke="#9c6546" stroke-width="4"/>
+  <use href="#eye"/>
+  <use href="#eye" transform="translate(160) scale(-1 1)"/>
+  <g fill="white" stroke="none">
+    <circle cx="48" cy="67" r="4"/><circle cx="104" cy="67" r="4"/>
+    <circle cx="56" cy="77" r="1.7"/><circle cx="112" cy="77" r="1.7"/>
+  </g>
+  <path d="M39 105Q37 94 54 87C64 81 67 71 80 71C93 71 96 81 106 87Q123 95 121 105Q120 117 107 119Q102 133 80 133Q58 133 53 119Q40 117 39 105Z" fill="#563d34"/>
+  <path d="M67 110Q80 102 93 110V126C93 143 67 143 67 126Z" fill="#f38479"/>
+  <path d="M80 113V124" stroke="#b54d47" stroke-width="3"/>
+  <path d="M44 105C45 93 66 91 80 84C94 91 115 93 116 105C116 119 92 122 80 109C68 122 44 119 44 105Z" fill="#765448" stroke="none"/>
+  <path d="M54 113Q68 120 80 108Q92 120 106 113M80 109V97"/>
+  <path d="M65 89C65 80 95 80 95 89C95 95 86 101 80 101C74 101 65 95 65 89Z" fill="#271f1c" stroke="#271f1c"/>
+  <path d="M72 89Q76 87 81 87" stroke="#947367" stroke-width="3"/>
+  <path d="M54 103h.1M62 99h.1M106 103h.1M98 99h.1"/>
+</svg>
