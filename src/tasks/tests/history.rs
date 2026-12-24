@@ -1,11 +1,13 @@
 use super::*;
 
-// Populate complete minutes in one statement so the next real claim can cross the limit.
+mod retention;
+
 async fn seed_runs(tasks: &Tasks, id: i64, count: i64, status: &str) -> anyhow::Result<i64> {
     let rows = sqlx::query(
-        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?)
+        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
          INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status)
-         SELECT id,task_key,'history','pug-task','old','scheduled',n*60,? FROM seq,main.task WHERE id=?",
+         SELECT id,task_key,'history','pug-task','old','scheduled',unixepoch()-(?1-n)*60,?2
+         FROM seq,main.task WHERE id=?3",
     )
     .bind(count)
     .bind(status)
@@ -13,117 +15,6 @@ async fn seed_runs(tasks: &Tasks, id: i64, count: i64, status: &str) -> anyhow::
     .execute(&tasks.db)
     .await?;
     Ok(rows.last_insert_rowid())
-}
-
-async fn check_history(tasks: &Tasks, id: i64, expected: Vec<i64>) -> anyhow::Result<()> {
-    // Verify physical retention independently of the history endpoint's LIMIT.
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM history.task_run WHERE task_id=?")
-        .bind(id)
-        .fetch_one(&tasks.db)
-        .await?;
-    assert_eq!(count, 100);
-    let history = tasks.history(Some(id)).await?;
-    assert_eq!(history.iter().map(|r| r.id).collect::<Vec<_>>(), expected);
-    Ok(())
-}
-
-#[tokio::test]
-async fn claims_keep_100_runs_per_task_including_active_workers() -> anyhow::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let db = Accounts::open(&dir.path().join("test.db"), true).await?;
-    let (name, password) = db.initialize().await?.unwrap();
-    let token = db.login(&name, password).await?.unwrap();
-    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
-    let zone = system::local_timezone();
-    let task = tasks.save(&token, None, example(), &zone, None).await?;
-    let other = tasks.save(&token, None, example(), &zone, None).await?;
-    let (active, _) = tasks
-        .claim(task.id, &task.revision, Trigger::Manual(&token, None))
-        .await?
-        .unwrap();
-    let skipped = seed_runs(&tasks, task.id, 99, "skipped").await?;
-    seed_runs(&tasks, other.id, 100, "success").await?;
-    let (run, _) = tasks
-        .claim(other.id, &other.revision, Trigger::Manual(&token, None))
-        .await?
-        .unwrap();
-    check_history(&tasks, task.id, (active.id..=skipped).rev().collect()).await?;
-    let expected = (run.id - 99..=run.id).rev().collect::<Vec<_>>();
-    check_history(&tasks, other.id, expected.clone()).await?;
-
-    // The hundredth overlap evicts the oldest skip while the worker keeps its slot.
-    sqlx::query("UPDATE task SET saved_minute=0 WHERE id=?")
-        .bind(task.id)
-        .execute(db.pool())
-        .await?;
-    let overlap = loop {
-        let now = system::unix_time() as i64;
-        if let Some((run, _)) = tasks
-            .claim(task.id, &task.revision, Trigger::Scheduled(now, None))
-            .await?
-        {
-            break run;
-        }
-        // A tick that crosses a minute boundary must use the new minute.
-        assert_ne!(now / 60, system::unix_time() as i64 / 60);
-    };
-    assert_eq!(overlap.status, "skipped");
-    assert_eq!(tasks.run(active.id).await?.status, "running");
-    let mut kept = vec![overlap.id];
-    kept.extend((active.id + 2..=skipped).rev());
-    kept.push(active.id);
-    check_history(&tasks, task.id, kept).await?;
-    check_history(&tasks, other.id, expected).await?;
-    let history = tasks.history(None).await?;
-    assert_eq!(history.len(), 30);
-    assert_eq!((history[0].id, history[1].id), (overlap.id, run.id));
-    Ok(())
-}
-
-#[tokio::test]
-async fn manual_result_lookup_stays_read_only_when_the_original_run_expires() -> anyhow::Result<()>
-{
-    let dir = tempfile::tempdir()?;
-    let db = Accounts::open(&dir.path().join("pug.db"), true).await?;
-    let (name, password) = db.initialize().await?.unwrap();
-    let token = db.login(&name, password).await?.unwrap();
-    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
-    let task = tasks
-        .save(&token, None, example(), &system::local_timezone(), None)
-        .await?;
-    let key = "0123456789abcdef0123456789abcdef";
-    let outcome = runner::Outcome {
-        status: "success".into(),
-        exit_code: Some(0),
-        output: "ready".into(),
-    };
-    let (first, _) = tasks
-        .claim(task.id, &task.revision, Trigger::Manual(&token, Some(key)))
-        .await?
-        .unwrap();
-    tasks.finish(first.id, 1, &outcome).await?;
-    seed_runs(&tasks, task.id, 99, "success").await?;
-    assert_eq!(
-        tasks.manual_result(task.id, key).await?.unwrap().id,
-        first.id
-    );
-
-    // The next claim evicts the original ID. Repeated reads must leave the
-    // same 100 records and no queued worker.
-    let (last, _) = tasks
-        .claim(task.id, &task.revision, Trigger::Manual(&token, None))
-        .await?
-        .unwrap();
-    tasks.finish(last.id, 1, &outcome).await?;
-    for _ in 0..2 {
-        assert!(tasks.manual_result(task.id, key).await?.is_none());
-    }
-    check_history(&tasks, task.id, (first.id + 1..=last.id).rev().collect()).await?;
-    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM history.task_worker")
-        .fetch_one(db.pool())
-        .await?;
-    assert_eq!(pending, 0);
-    Ok(())
 }
 
 #[tokio::test]
@@ -177,7 +68,11 @@ async fn restart_preserves_history_and_keeps_deleted_runs_absent() -> anyhow::Re
         let tasks = Tasks::new(db.pool(), &config);
         tasks.recover().await?;
         for (id, last) in [(task.id, latest), (other.id, second)] {
-            check_history(&tasks, id, (last - 99..=last).rev().collect()).await?;
+            let runs = tasks.history(Some(id)).await?;
+            assert_eq!(
+                runs.iter().map(|run| run.id).collect::<Vec<_>>(),
+                (last - 99..=last).rev().collect::<Vec<_>>()
+            );
         }
         assert!(tasks.history(Some(deleted.id)).await?.is_empty());
         assert!(matches!(tasks.run(removed).await, Err(Error::Missing)));
@@ -284,6 +179,7 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
     assert_eq!(saved.task, example());
     assert!(saved.last.is_none());
     assert!(restored.history(None).await?.is_empty());
+    assert!(restored.history(Some(saved.id)).await?.is_empty());
     for (id, status, output) in originals {
         assert!(matches!(restored.run(id).await, Err(Error::Missing)));
         let old = source.run(id).await?;

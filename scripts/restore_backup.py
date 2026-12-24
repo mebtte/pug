@@ -1,4 +1,4 @@
-"""Check online CLI and panel backups on the disposable restore VM."""
+"""Check CLI and panel backups on the disposable restore VM."""
 
 from contextlib import closing
 import json
@@ -48,10 +48,19 @@ def check_cli(cli, directory, task_id, definition):
     assert subprocess.check_output([cli, "backup", explicit], text=True).strip() == str(explicit)
     check_snapshot(explicit, task_id, definition)
     original = explicit.read_bytes()
-    for path in (explicit, "/opt/pug", "/opt/pug/data"):
+    for path in (explicit, "/opt/pug", "/opt/pug/data", "/opt/pug/bin",
+                 "/opt/pug/local", "/opt/pug/cache", "/opt/pug/backup"):
         attempt = subprocess.run([cli, "backup", path], capture_output=True)
         assert attempt.returncode > 0, attempt
     assert explicit.read_bytes() == original
+
+
+def stopped_backup(cli, task_id, definition):
+    # The same two-file archive is the migration source with or without a live panel.
+    with TemporaryDirectory() as folder:
+        path = Path(subprocess.check_output([cli, "backup", folder], text=True).strip())
+        check_snapshot(path, task_id, definition)
+        return path.read_bytes()
 
 
 def run_backup(probe, task, definition, path):

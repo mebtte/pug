@@ -1,5 +1,6 @@
 mod changes;
 mod data;
+mod legacy;
 pub(crate) mod local;
 mod paths;
 mod program;
@@ -10,7 +11,8 @@ use crate::{VERSION, config::BasePath, update};
 use anyhow::{Context, Result, ensure};
 use changes::Changes;
 pub use data::check_root;
-pub use paths::private_dir;
+pub(crate) use legacy::active as legacy_active;
+pub use paths::{check_dir, check_file, private_dir};
 use program::Program;
 use std::{
     net::{IpAddr, TcpListener},
@@ -18,6 +20,7 @@ use std::{
     path::Path,
     process::Command,
 };
+use tokio::signal::unix::{SignalKind, signal};
 pub use uninstall::uninstall;
 
 pub async fn install(
@@ -55,13 +58,33 @@ pub async fn install(
     let initial = fresh.then(|| initial_config(host, port, base_path));
     // A failed fresh restore removes its new history database on rollback.
     // Let the new service hand jobs to systemd only after installation commits.
-    let _pause = program.absent().then(lock::pause_launches).transpose()?;
+    let migrating = program.legacy;
+    let _pause = (program.absent() || migrating)
+        .then(lock::pause_launches)
+        .transpose()?;
+    // Keep the one-time switch and its rollback alive across Ctrl+C and SSH
+    // disconnects, as the regular updater does during a program replacement.
+    let _signals = if migrating {
+        crate::tasks::ensure_idle().await?;
+        Some((
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::hangup())?,
+        ))
+    } else {
+        None
+    };
     let mut changes = Changes::default();
     if let Err(error) = apply(&mut changes, program, initial).await {
         changes
             .undo()
             .with_context(|| format!("Installation failed: {error:#}. Rollback failed"))?;
         return Err(error).context("Installation failed");
+    }
+    if migrating {
+        // The service now owns the new copies. Cleanup must never roll it back.
+        if let Err(error) = legacy::finish() {
+            eprintln!("Warning: Pug is installed, check the old installation files: {error:#}");
+        }
     }
     Ok(())
 }
@@ -112,7 +135,9 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
         }
         None
     };
-    if program.absent() {
+    if program.legacy {
+        legacy::stage(changes)?;
+    } else if program.absent() {
         // A fresh restore or reinstall starts with empty local databases.
         // Repairs preserve the host's sessions and task history.
         crate::tasks::ensure_idle().await?;
@@ -120,6 +145,7 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
         changes.new_local_databases();
     }
     changes.install_program(&program)?;
+    paths::allow_cli(root)?;
     drop(service);
     changes.start(running, enabled)?;
     update::wait_ready(&cfg.http, VERSION).await?;

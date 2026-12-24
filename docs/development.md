@@ -2,7 +2,7 @@
 
 Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, systemd 管理主服务和脚本执行器, Pug 服务统一调度脚本, 备份和重启预设.
 
-Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug` 和 `/var/lib/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
+Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
 
 ## 准备环境
 
@@ -81,13 +81,13 @@ make dev
 
 ### 配置和数据
 
-程序安装在 `/usr/local/lib/pug/pug`, 命令入口为 `/usr/local/bin/pug`. `/opt/pug` 只保存配置和数据. 还原目录后执行目标架构的 `sudo ./pug install` 即可恢复, 具体步骤见[备份和恢复](restore.md).
+程序安装在 `/opt/pug/bin/pug`, 命令入口为 `/usr/local/bin/pug`. 安装程序创建 systemd 服务 `/etc/systemd/system/pug.service`. `/opt/pug/backup` 保存用于回滚的上一版程序和校验信息, `/opt/pug/cache` 存放更新缓存.
 
 [配置模板](../config.example.toml) 对应虚拟机中的 `/opt/pug/config.toml`. 出站代理按字段读取 `proxy.http`, `proxy.https` 和 `proxy.no_proxy`. 空字段分别回退到进程环境中的 `HTTP_PROXY`, `HTTPS_PROXY` 和 `NO_PROXY`. 排查代理问题时, 分别核对前台进程和 systemd 服务的环境.
 
-管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml` 和 `data/pug.db`.
+管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug backup` 和备份任务生成的归档只含 `pug/config.toml` 和 `pug/data/pug.db` 两个文件. 跨主机迁移时, 在目标机解包归档后用目标架构的程序执行 `sudo ./pug install`, 具体步骤见[备份和恢复](restore.md).
 
-登录会话保存在 `/var/lib/pug/sessions.db`, 任务运行记录和输出保存在 `/var/lib/pug/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
+登录会话保存在 `/opt/pug/local/sessions.db`, 任务运行记录和输出保存在 `/opt/pug/local/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
 
 每条会话同时记录管理员修订号和账号指纹. 指纹由用户名与主库中的带盐密码哈希计算得出. 服务启动时只保留指纹和修订号均匹配的有效会话. 签发, 查询和续期时再次校验账号.
 
@@ -120,6 +120,8 @@ CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 
 面板为每次手动运行生成独立的 `requestId` (32 位小写十六进制字符串), 随运行请求一起提交. 响应丢失时, 使用 `GET /api/tasks/{id}/run?requestId=原请求标识` 查询该次运行的状态和退出码. 查询范围为本机保留的运行记录. HTTP 404 表示暂时查不到匹配记录, 脚本可能已经执行. 再次运行需要用户重新确认.
 
 任务创建时生成固定的 `task_key`. 任务修订号和本机运行记录都关联该标识, 主库切换后可区分编号相同的不同任务.
+
+`GET /api/tasks/runs` 返回最近 90 天内最新的 30 条运行记录摘要. 指定 `taskId` 后按运行编号降序查询单个任务, `limit` 取 1 到 100, 默认 100. 翻页时传入 `before` 为上一页最后显示的运行编号, 读取更早的记录. 展开输出时使用 `GET /api/tasks/runs/{id}`.
 
 [删除任务](../src/tasks/deletion.rs)分三次提交. 主库先清空任务定义和创建请求标识, 用空定义标记待清理任务. 调度和历史查询只处理仍有定义的任务. 本机历史库按 `task_key` 清理已结束的运行记录, 最后主库移除对应标记. 服务启动时和每次核对执行器状态后都会重试待清理任务.
 

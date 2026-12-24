@@ -1,3 +1,4 @@
+mod disks;
 mod monitor;
 mod settings;
 mod snapshot;

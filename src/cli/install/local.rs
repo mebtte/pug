@@ -1,13 +1,13 @@
 //! Host-local databases belong to root, separate from the dynamic script user.
-use super::paths;
-use anyhow::{Result, ensure};
+use super::{legacy, paths};
+use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
-pub(super) const DIR: &str = "/var/lib/pug";
+pub(super) const DIR: &str = "/opt/pug/local";
 const HISTORY: &str = "task-runs.db";
 const DATABASES: [&str; 2] = [HISTORY, "sessions.db"];
 
@@ -47,12 +47,22 @@ fn managed(dir: &Path) -> Result<bool> {
 }
 
 pub(crate) fn prepare() -> Result<(PathBuf, PathBuf)> {
-    prepare_in(Path::new(DIR))
+    prepare_in(active_dir()?)
+}
+
+// During an update from the split layout the old updater restarts its unit
+// before the operator can run 'pug install'. Keep all writers on the same DB.
+fn active_dir() -> Result<&'static Path> {
+    if legacy::active()? {
+        return Ok(Path::new(legacy::LOCAL));
+    }
+    paths::check_dir(Path::new(crate::cli::ROOT))?;
+    Ok(Path::new(DIR))
 }
 
 // Workers outlive the panel. Only open the existing, protected history.
 pub(crate) fn worker_history() -> Result<PathBuf> {
-    worker_history_in(Path::new(DIR))
+    worker_history_in(active_dir()?)
 }
 
 fn worker_history_in(dir: &Path) -> Result<PathBuf> {
@@ -89,7 +99,31 @@ pub(super) fn purge() -> Result<()> {
     clear(Path::new(DIR))
 }
 
-fn clear(dir: &Path) -> Result<()> {
+// All workers and the panel are stopped. Copy SQLite's complete file set
+// across filesystems, retaining the originals until installation commits.
+pub(super) fn stage(source: &Path, target: &Path) -> Result<()> {
+    ensure!(
+        !paths::exists(target)?,
+        "Local database directory already exists: {}",
+        target.display()
+    );
+    if managed(source)? {
+        let stage = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(target.parent().context("Missing local parent")?)?;
+        paths::create(&stage.path().join(paths::MARKER), b"Pug\n", 0o600)?;
+        for file in files(source) {
+            if paths::exists(&file)? {
+                let name = file.file_name().context("Invalid database filename")?;
+                paths::copy(&file, &stage.path().join(name), 0o600)?;
+            }
+        }
+        fs::rename(stage.path(), target)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear(dir: &Path) -> Result<()> {
     if managed(dir)? {
         // Remove only Pug's SQLite files, including any sidecars left by a crash.
         for path in files(dir) {
@@ -180,6 +214,31 @@ mod tests {
         assert!(clear(&dir).is_err());
         assert_eq!(fs::read(dir.join("task-runs.db"))?, b"unrelated");
         assert_eq!(fs::read(outside)?, b"private");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_staged_upgrade_keeps_both_databases_until_commit() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("old");
+        let target = root.path().join("local");
+        let (history, sessions) = prepare_in(&source)?;
+        fs::write(&history, "runs")?;
+        fs::write(&sessions, "tokens")?;
+        fs::write(source.join("sessions.db-wal"), "wal")?;
+        fs::write(source.join("other"), "keep")?;
+        stage(&source, &target)?;
+        assert!(stage(&source, &target).is_err());
+        clear(&target)?;
+        assert_eq!(fs::read(&sessions)?, b"tokens");
+        assert_eq!(fs::read(&history)?, b"runs");
+        stage(&source, &target)?;
+        clear(&source)?;
+        assert_eq!(fs::read(source.join("other"))?, b"keep");
+        assert!(!target.join("other").exists());
+        assert_eq!(fs::read(target.join("sessions.db-wal"))?, b"wal");
+        assert_eq!(fs::read(target.join("sessions.db"))?, b"tokens");
+        assert_eq!(fs::read(worker_history_in(&target)?)?, b"runs");
         Ok(())
     }
 }

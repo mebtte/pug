@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ActionIcon, Drawer, Tooltip } from '@mantine/core';
+import { ActionIcon, Drawer, Loader, Tooltip } from '@mantine/core';
 import { useLocalStorage, useMediaQuery } from '@mantine/hooks';
-import { ChevronLeft, ChevronRight, LogOut, Menu, UserRound } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, Menu } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router';
 import { replaceSession, request } from '../api/client';
 import { Failure } from '../shared/Feedback';
@@ -13,8 +13,11 @@ import { intercept, SidebarNavigation, type NavigationGuard } from './navigation
 import styles from './app.module.css';
 
 const tooltipEvents = { hover: true, focus: true, touch: false };
+const navTooltip = { events: tooltipEvents, position: 'right', offset: 13 } as const;
+const navIcon = { size: 19, strokeWidth: 1.9 };
+const logoutLabel = '退出登录';
 
-export function Layout({ username, children }: { username: string; children: ReactNode }) {
+export function Layout({ children }: { children: ReactNode }) {
   const [opened, setOpened] = useState(false);
   const guard: NavigationGuard = useRef(null);
   const mobile = useMediaQuery('(max-width: 48em)');
@@ -42,30 +45,25 @@ export function Layout({ username, children }: { username: string; children: Rea
     <div className={styles.navContent}>
       <nav aria-label="主导航" className={styles.nav}>
         {pages.map(({ to, label, icon: Icon }) => (
-          <Tooltip key={to} label={label} disabled={!compact} events={tooltipEvents} position="right" offset={13}>
-            <NavLink to={to} aria-label={label} onClick={event => {
+          <Tooltip key={to} label={label} disabled={!compact} {...navTooltip}>
+            <NavLink className={styles.navItem} to={to} aria-label={label} onClick={event => {
               intercept(guard, to, event);
               setOpened(false);
             }}>
-              <Icon size={19} strokeWidth={1.9} />{!compact && label}
+              <Icon {...navIcon} />{!compact && label}
             </NavLink>
           </Tooltip>
         ))}
       </nav>
       <div className={styles.footer}>
         {!compact && logout.error && <Failure error={logout.error} />}
-        <div className={styles.identity}>
-          {!compact && <>
-            <span><UserRound size={17} /></span>
-            <strong title={username}>{username}</strong>
-          </>}
-          <Tooltip label="退出登录" events={tooltipEvents} position={compact ? 'right' : 'top'}>
-            <ActionIcon aria-label="退出登录" variant="subtle" color="gray" size="lg"
-              loading={logout.isPending} onClick={() => logout.mutate()}>
-              <LogOut size={17} />
-            </ActionIcon>
-          </Tooltip>
-        </div>
+        <Tooltip label={logoutLabel} disabled={!compact} {...navTooltip}>
+          <button type="button" className={styles.navItem} aria-label={logoutLabel}
+            disabled={logout.isPending} onClick={() => logout.mutate()}>
+            {logout.isPending ? <Loader size={navIcon.size} /> : <LogOut {...navIcon} />}
+            {!compact && logoutLabel}
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

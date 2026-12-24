@@ -4,8 +4,8 @@ use super::{
     paths::{self, LINK, MARKER, SERVICE, UNIT},
     program::Program,
 };
-use crate::cli::{BIN, CACHE, PROGRAM, manage::systemctl};
-use anyhow::Result;
+use crate::cli::{BACKUP, BIN, CACHE, PROGRAM, manage::systemctl};
+use anyhow::{Context, Result};
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, symlink},
@@ -14,6 +14,7 @@ use std::{
 
 enum Undo {
     File(PathBuf),
+    Restore(PathBuf, tempfile::TempDir),
     Directory(PathBuf),
     NewDatabase(PathBuf),
     NewLocalDatabases,
@@ -44,6 +45,24 @@ impl Changes {
         Ok(())
     }
 
+    pub fn copy(&mut self, source: &Path, target: &Path, mode: u32) -> Result<()> {
+        paths::copy(source, target, mode)?;
+        self.0.push(Undo::File(target.to_owned()));
+        Ok(())
+    }
+
+    // Preserve the old link and unit on their own filesystems until the
+    // replacement service has responded at the expected address and version.
+    fn replace(&mut self, path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+        let saved = tempfile::tempdir_in(path.parent().context("Missing parent directory")?)?;
+        let new = saved.path().join("new");
+        write(&new)?;
+        fs::hard_link(path, saved.path().join("original"))?;
+        fs::rename(new, path)?;
+        self.0.push(Undo::Restore(path.to_owned(), saved));
+        Ok(())
+    }
+
     pub fn new_database(&mut self, path: &Path) {
         self.0.push(Undo::NewDatabase(path.to_owned()));
     }
@@ -61,24 +80,32 @@ impl Changes {
     pub fn install_program(&mut self, program: &Program) -> Result<()> {
         let dir = Path::new(PROGRAM);
         if !paths::exists(dir)? {
-            fs::create_dir_all("/usr/local/lib")?;
             self.dir(dir, false)?;
             self.create(&dir.join(MARKER), b"Pug\n", 0o600)?;
         }
-        self.dir(&dir.join("backup"), true)?;
+        self.dir(Path::new(BACKUP), true)?;
         self.dir(Path::new(CACHE), true)?;
         if !program.binary {
-            paths::copy_binary()?;
-            self.0.push(Undo::File(BIN.into()));
+            self.copy(&std::env::current_exe()?, Path::new(BIN), 0o755)?;
+        }
+        if !program.unit || program.legacy {
+            self.0.push(Undo::Systemctl(&["daemon-reload"]));
         }
         if !program.link {
             fs::create_dir_all("/usr/local/bin")?;
             symlink(BIN, LINK)?;
             self.0.push(Undo::File(LINK.into()));
+        } else if program.legacy {
+            self.replace(Path::new(LINK), |path| Ok(symlink(BIN, path)?))?;
         }
         if !program.unit {
-            self.0.push(Undo::Systemctl(&["daemon-reload"]));
             self.create(Path::new(UNIT), SERVICE.as_bytes(), 0o644)?;
+        } else if program.legacy {
+            self.replace(Path::new(UNIT), |path| {
+                paths::create(path, SERVICE.as_bytes(), 0o644)
+            })?;
+        }
+        if !program.unit || program.legacy {
             systemctl(&["daemon-reload"])?;
         }
         Ok(())
@@ -111,6 +138,14 @@ impl Changes {
                     continue;
                 }
                 Undo::File(path) => fs::remove_file(path).map_err(Into::into),
+                Undo::Restore(path, saved) => fs::rename(saved.path().join("original"), &path)
+                    .with_context(|| {
+                        format!(
+                            "Failed to restore {}, original saved in {}",
+                            path.display(),
+                            saved.keep().display()
+                        )
+                    }),
                 Undo::Directory(path) => paths::remove_empty(&path),
                 Undo::NewDatabase(path) => remove_database(&path),
                 Undo::NewLocalDatabases => super::local::purge(),
@@ -136,6 +171,25 @@ fn remove_database(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_original_link_and_service_after_a_failed_upgrade() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let link = tmp.path().join("pug");
+        let unit = tmp.path().join("pug.service");
+        symlink("old", &link)?;
+        fs::write(&unit, "original service")?;
+        let mut changes = Changes::default();
+        changes.replace(&link, |path| Ok(symlink(BIN, path)?))?;
+        changes.replace(&unit, |path| paths::create(path, SERVICE.as_bytes(), 0o644))?;
+        assert_eq!(fs::read_link(&link)?, Path::new(BIN));
+        assert_eq!(fs::read_to_string(&unit)?, SERVICE);
+        changes.rollback(|_| Ok(()))?;
+        assert_eq!(fs::read_link(&link)?, Path::new("old"));
+        assert_eq!(fs::read_to_string(&unit)?, "original service");
+        assert_eq!(fs::read_dir(tmp.path())?.count(), 2);
+        Ok(())
+    }
 
     #[test]
     fn failed_reload_still_cleans_up_only_new_files() -> Result<()> {

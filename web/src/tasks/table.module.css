@@ -1,12 +1,15 @@
 .panel { container-type: inline-size; }
 .panel h2 { display: flex; align-items: center; gap: 8px; }
 .panel h2 svg { color: var(--brand); }
+.mobileSort select { font-size: 13px; }
 .muted, .empty { color: var(--muted); overflow-wrap: anywhere; }
 .muted { font-size: 13px; }
 .empty { text-align: center; padding: 32px 0; }
 .scroll { overflow: auto; margin-top: 16px; max-height: 465px; }
+.title { overflow-wrap: anywhere; }
+.dialog .scroll { max-height: min(465px, 55dvh); }
 .panel table { width: 100%; border-spacing: 0; text-align: left; }
-.panel :is(td, th) { padding: 12px 10px; }
+.panel :is(td, th), .sort { padding: 12px 10px; }
 .panel th {
   position: sticky;
   z-index: 1;
@@ -25,19 +28,21 @@
 .panel tr + tr td { border-top: 1px solid var(--line); }
 .panel tr:last-child td { padding-bottom: 0; }
 .panel tr.detail td { text-align: left; border: 0; padding-top: 0; }
-.name {
+.name, .sort {
   background: transparent;
   color: inherit;
-  padding: 0;
   text-align: inherit;
   border: 0;
   font: inherit;
-  font-weight: 650;
   cursor: pointer;
-  overflow-wrap: anywhere;
 }
 
-.name:hover { color: var(--brand); }
+.name { padding: 0; font-weight: 650; overflow-wrap: anywhere; }
+/* Let the button fill the sticky header cell, including its padding. */
+.panel th[aria-sort] { padding: 0; }
+.sort { display: flex; align-items: center; gap: 5px; width: 100%; }
+.sort:focus-visible { outline-offset: -3px; }
+.name:hover, .sort:hover, th[aria-sort]:not([aria-sort="none"]) .sort { color: var(--brand); }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -57,7 +62,8 @@
 .output { border-radius: 10px; padding: 14px; background: var(--surface); }
 .output pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; margin: 8px 0 0; }
 
-@container (min-width: 42rem) {
+@container (width > 42rem) {
+  .mobileSort { display: none; }
   .panel td { max-width: 16rem; }
   .panel .detail td { max-width: 0; }
 }

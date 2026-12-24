@@ -3,7 +3,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-use std::{net::IpAddr, time::Duration};
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -110,23 +110,10 @@ pub(crate) async fn initialize(pool: &SqlitePool) -> sqlx::Result<()> {
     prune(pool, crate::system::unix_time() as i64).await
 }
 
-async fn prune(pool: &SqlitePool, now: i64) -> sqlx::Result<()> {
+pub(crate) async fn prune(pool: &SqlitePool, now: i64) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM history.audit_log WHERE time < ?")
         .bind(now - DAYS * DAY)
         .execute(pool)
         .await?;
     Ok(())
-}
-
-pub(crate) fn start(pool: &SqlitePool) {
-    let pool = pool.clone();
-    tokio::spawn(async move {
-        // Expire idle hosts' logs even when nobody opens the panel.
-        loop {
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-            if let Err(error) = prune(&pool, crate::system::unix_time() as i64).await {
-                tracing::warn!(%error, "Cannot prune audit log");
-            }
-        }
-    });
 }

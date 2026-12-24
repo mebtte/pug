@@ -100,6 +100,11 @@ pub(crate) async fn command(destination: &Path) -> Result<PathBuf> {
     .await
 }
 
+#[cfg(test)]
+pub(crate) async fn backup_for_restore(root: &Path, destination: &Path) -> Result<PathBuf> {
+    create(root, Destination::from_argument(destination)?).await
+}
+
 pub(crate) async fn run_task(directory: &str, task_key: &str, filename: &str) -> Result<PathBuf> {
     let _maintenance = cli::lock::maintenance()?;
     create(

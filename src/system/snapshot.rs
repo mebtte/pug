@@ -1,8 +1,8 @@
 use anyhow::Result;
 use serde::Serialize;
-use sysinfo::{Disks, System};
+use sysinfo::System;
 
-use super::{settings, traffic, unix_time};
+use super::{disks, settings, traffic, unix_time};
 
 #[derive(Serialize)]
 pub struct Snapshot {
@@ -16,7 +16,7 @@ pub struct Snapshot {
     cpu: Cpu,
     memory: Memory,
     swap: Swap,
-    disks: Vec<Disk>,
+    disks: Vec<disks::Disk>,
     network: traffic::Network,
 }
 
@@ -41,16 +41,8 @@ struct Swap {
     used: u64,
 }
 
-#[derive(Serialize)]
-struct Disk {
-    mount: String,
-    total: u64,
-    used: u64,
-}
-
 pub(super) struct Sampler {
     system: System,
-    disks: Disks,
     traffic: traffic::Sampler,
 }
 
@@ -60,7 +52,6 @@ impl Sampler {
         system.refresh_cpu_usage();
         Ok(Self {
             system,
-            disks: Disks::new()?,
             traffic: traffic::Sampler::new(recorder),
         })
     }
@@ -69,7 +60,7 @@ impl Sampler {
         // Refresh just the counters displayed in Pug, skipping process enumeration.
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
-        let disks = self.disks();
+        let disks = disks::read();
         let system = &self.system;
         let (hostname, timezone) = settings::identity();
         let time = unix_time();
@@ -111,21 +102,5 @@ impl Sampler {
             disks,
             network,
         }
-    }
-
-    fn disks(&mut self) -> Vec<Disk> {
-        self.disks.refresh(true);
-        let mut disks: Vec<_> = self
-            .disks
-            .iter()
-            .filter(|disk| disk.total_space() > 0)
-            .map(|disk| Disk {
-                mount: disk.mount_point().to_string_lossy().into_owned(),
-                total: disk.total_space(),
-                used: disk.total_space().saturating_sub(disk.available_space()),
-            })
-            .collect();
-        disks.sort_by(|left, right| left.mount.cmp(&right.mount));
-        disks
     }
 }

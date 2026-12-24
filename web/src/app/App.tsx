@@ -58,7 +58,7 @@ export function App() {
 
   const redirect = loginDestination(location.state?.from);
   return (
-    <Layout username={session.data.username}>
+    <Layout>
       <Routes>
         <Route path="/" element={<Status />} />
         <Route path="/network" element={<Suspense fallback={<Pending />}><Network /></Suspense>} />

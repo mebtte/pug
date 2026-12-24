@@ -1,6 +1,7 @@
 //! Manual release checks and CLI-only upgrades.
 
 mod assets;
+mod layout;
 mod release;
 mod service;
 mod switch;
@@ -15,9 +16,10 @@ use reqwest::Client;
 
 use crate::{
     VERSION,
-    cli::{CACHE, PROGRAM, private_dir},
+    cli::{CACHE, LEGACY_PROGRAM, legacy_active, private_dir},
     config::Http,
 };
+use layout::Layout;
 use release::stable;
 pub use release::{NoRelease, check};
 pub use service::wait_ready;
@@ -51,8 +53,12 @@ pub async fn install(
     version: Option<&str>,
 ) -> Result<Option<String>> {
     require_enabled()?;
-    let root = Path::new(PROGRAM);
-    switch::ensure_installed(root)?;
+    ensure!(
+        !legacy_active()?,
+        "Run sudo pug install first to finish migrating this installation"
+    );
+    let layout = Layout::current();
+    layout.ensure_installed()?;
     let update = release::fetch(client, version).await?;
     if !update.available {
         println!("Pug {VERSION} is up to date.");
@@ -61,7 +67,7 @@ pub async fn install(
 
     let asset = assets::select(&update.assets, &update.version, std::env::consts::ARCH)?;
     if confirm(&update.version)? {
-        apply(root, http, &update.version, Some((client, asset))).await?;
+        apply(&layout, http, &update.version, Some((client, asset))).await?;
         println!("Updated to Pug {}.", update.version);
         return Ok(Some(update.version));
     }
@@ -69,16 +75,19 @@ pub async fn install(
 }
 
 pub async fn rollback(http: &Http) -> Result<Option<String>> {
-    let root = Path::new(PROGRAM);
-    switch::ensure_installed(root)?;
-    let backup = root.join("backup");
-    let version = switch::previous(&backup)?;
+    let layout = if legacy_active()? {
+        Layout::legacy(Path::new(LEGACY_PROGRAM))
+    } else {
+        Layout::current()
+    };
+    layout.ensure_installed()?;
+    let version = switch::previous(&layout.backup)?;
     ensure!(version != VERSION, "Pug {version} is already installed");
     if confirm(&version)? {
         // Keep the worker set idle through the entire rollback.
         let _pause = crate::cli::lock::pause_launches()?;
         crate::tasks::ensure_idle().await?;
-        apply(root, http, &version, None).await?;
+        apply(&layout, http, &version, None).await?;
         println!("Restored Pug {version}.");
         return Ok(Some(version));
     }
@@ -86,7 +95,7 @@ pub async fn rollback(http: &Http) -> Result<Option<String>> {
 }
 
 async fn apply(
-    root: &Path,
+    layout: &Layout,
     http: &Http,
     target: &str,
     release: Option<(&Client, assets::Asset)>,
@@ -97,7 +106,7 @@ async fn apply(
     let mut hangup = signal(SignalKind::hangup())?;
     let download;
     let candidate = if let Some((client, asset)) = release {
-        // The OS can purge /var/cache independently of the installed program.
+        // Recreate a cleared download cache with private permissions.
         let cache = Path::new(CACHE);
         private_dir(cache)?;
         println!("Downloading and verifying Pug {target}...");
@@ -110,7 +119,7 @@ async fn apply(
     } else {
         switch::Candidate::Backup
     };
-    switch::activate(root, candidate, VERSION, target, async |version| {
+    switch::activate(layout, candidate, VERSION, target, async |version| {
         service::restart(http, version).await
     })
     .await

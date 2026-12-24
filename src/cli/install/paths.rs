@@ -7,8 +7,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-use super::super::{BIN, PROGRAM};
-
 pub const UNIT: &str = "/etc/systemd/system/pug.service";
 pub const LINK: &str = "/usr/local/bin/pug";
 pub const SERVICE: &str = include_str!("pug.service");
@@ -80,10 +78,25 @@ fn persist(file: NamedTempFile, path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
-pub fn copy_binary() -> Result<()> {
-    let mut dst = NamedTempFile::new_in(PROGRAM)?;
-    std::io::copy(&mut fs::File::open(std::env::current_exe()?)?, &mut dst)?;
-    persist(dst, Path::new(BIN), 0o755)
+pub fn copy(source: &Path, target: &Path, mode: u32) -> Result<()> {
+    let mut dst = NamedTempFile::new_in(target.parent().context("Missing parent directory")?)?;
+    std::io::copy(&mut fs::File::open(source)?, &mut dst)?;
+    persist(dst, target, mode)
+}
+
+pub fn allow_cli(root: &Path) -> Result<()> {
+    // Existing archives unpack with mode 0700. Protect secrets before allowing
+    // users to traverse the directory for 'pug status', 'logs' and '--version'.
+    let config = root.join("config.toml");
+    check_file(&config)?;
+    ensure!(config.metadata()?.nlink() == 1, "Linked configuration file");
+    fs::set_permissions(config, fs::Permissions::from_mode(0o600))?;
+    for dir in [root.join("bin"), root.to_owned()] {
+        check_dir(&dir)?;
+        let mode = dir.metadata()?.mode() & 0o777;
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o111))?;
+    }
+    Ok(())
 }
 
 pub fn private_dir(path: &Path) -> Result<()> {
@@ -95,7 +108,7 @@ pub fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-// A data volume can remain mounted after purge. Leave unrelated entries intact.
+// Leave unrelated entries and mount points intact.
 pub fn remove_empty(path: &Path) -> Result<()> {
     match fs::remove_dir(path) {
         Err(e)
@@ -124,6 +137,23 @@ mod tests {
         assert_eq!(fs::read(file)?, b"user content");
         std::os::unix::fs::symlink(dir.path().join("absent"), dir.path().join(MARKER))?;
         assert!(marked(dir.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn restored_private_root_allows_cli_traversal_and_protects_secrets() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        private_dir(root)?;
+        private_dir(&root.join("bin"))?;
+        private_dir(&root.join("data"))?;
+        fs::write(root.join("config.toml"), b"secret")?;
+        allow_cli(root)?;
+        for dir in [root.to_owned(), root.join("bin")] {
+            assert_eq!(dir.metadata()?.mode() & 0o777, 0o711);
+        }
+        assert_eq!(root.join("config.toml").metadata()?.mode() & 0o777, 0o600);
+        assert_eq!(root.join("data").metadata()?.mode() & 0o777, 0o700);
         Ok(())
     }
 }

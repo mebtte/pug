@@ -13,11 +13,13 @@ use clap::{CommandFactory, Parser};
 
 use crate::{auth::Accounts, config::Config, http, update};
 
-pub(crate) use install::{check_root, private_dir};
-pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
-pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
-pub(crate) const CACHE: &str = "/var/cache/pug";
+pub(crate) use install::{check_dir, check_file, check_root, legacy_active, private_dir};
 pub(crate) const ROOT: &str = "/opt/pug";
+pub(crate) const PROGRAM: &str = "/opt/pug/bin";
+pub(crate) const BIN: &str = "/opt/pug/bin/pug";
+pub(crate) const CACHE: &str = "/opt/pug/cache";
+pub(crate) const BACKUP: &str = "/opt/pug/backup";
+pub(crate) const LEGACY_PROGRAM: &str = "/usr/local/lib/pug";
 const CONFIG: &str = "/opt/pug/config.toml";
 const DATABASE: &str = "/opt/pug/data/pug.db";
 
@@ -116,7 +118,7 @@ async fn execute(command: &Command) -> Result<Option<String>> {
             install::check_root(Path::new(ROOT))?;
             if matches!(command, Command::Stop) {
                 manage::systemctl(&["stop", "pug.service"])?;
-                // Hold both locks until SQLite finishes the portable snapshot.
+                // Keep the main database idle through its final checkpoint.
                 let _service = lock::service()?;
                 Accounts::prepare_backup(Path::new(DATABASE)).await?;
             } else {

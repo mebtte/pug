@@ -4,8 +4,8 @@ export const pages = [
   { to: '/', label: '状态', icon: Activity },
   { to: '/network', label: '网络', icon: Network },
   { to: '/tasks', label: '定时任务', icon: CalendarClock },
-  { to: '/system', label: '系统', icon: Server },
   { to: '/logs', label: '日志', icon: ScrollText },
+  { to: '/system', label: '系统', icon: Server },
   { to: '/settings', label: '设置', icon: Settings },
 ];
 

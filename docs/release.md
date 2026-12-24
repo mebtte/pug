@@ -25,7 +25,7 @@ tar -xzf pug-0.1.0-linux-amd64.tar.gz && ./pug --version
 
 ## 在线更新
 
-升级前请[备份整个 /opt/pug](restore.md#在源机备份). 在设置页检查更新或运行 `sudo pug check-update` 时, Pug 从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新正式版, 按三段数字与本机版本比较.
+升级前请运行 [`sudo pug backup`](restore.md#在源机备份) 并保存生成的归档. 在设置页检查更新或运行 `sudo pug check-update` 时, Pug 从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新正式版, 按三段数字与本机版本比较.
 
 使用 `sudo pug update` 升级到最新正式版, 或使用 `sudo pug update <版本号>` 指定高于本机版本的正式版.
 
@@ -34,8 +34,16 @@ tar -xzf pug-0.1.0-linux-amd64.tar.gz && ./pug --version
 - `size` 与压缩包的字节数一致.
 - `digest` 以 `sha256:` 开头, 后面的 64 位十六进制摘要与本地计算的压缩包 SHA256 一致.
 
-校验通过后, Pug 检查包内只有根目录下的普通文件 `pug`, 将其解压到 `/var/cache/pug`. 压缩包和解压后的程序大小均须在 1 字节到 256 MiB 之间.
+校验通过后, Pug 检查包内只有根目录下的普通文件 `pug`, 将其解压到 `/opt/pug/cache`. 压缩包和解压后的程序大小均须在 1 字节到 256 MiB 之间.
 
-CLI 将候选程序复制到已安装程序所在的文件系统, 执行候选程序的 `--version`. 确认版本号与目标版本一致后, 原子替换 `/usr/local/lib/pug/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
+CLI 将候选程序复制到已安装程序所在的文件系统, 执行候选程序的 `--version`. 确认版本号与目标版本一致后, 原子替换 `/opt/pug/bin/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
 
-健康检查通过后, 上一版程序和校验信息保存在 `/usr/local/lib/pug/backup`, 供 `sudo pug rollback` 使用. 账号, 配置和数据库独立保存在 `/opt/pug`. 迁移到新主机时, 按[备份和恢复](restore.md)中的步骤执行 `install`.
+健康检查通过后, 上一版程序和校验信息保存在 `/opt/pug/backup`, 供 `sudo pug rollback` 使用. 恢复配置和数据时, 按[备份和恢复](restore.md)中的步骤解包升级前生成的归档并执行 `install`.
+
+## 从旧目录升级
+
+如果 `readlink /usr/local/bin/pug` 显示 `/usr/local/lib/pug/pug`, 先保存一份数据备份, 再用 `sudo pug update` 更新程序. 旧版更新器会在原路径启动新版, 继续使用原机的会话库和历史库. 这时可用 `sudo pug rollback` 回到原版本.
+
+确认新版运行正常, 等待正在执行的任务完成后, 运行一次 `sudo pug install`. 使用手动下载并核对过的新版程序时, 直接在原机执行 `sudo ./pug install` 即可. 安装程序暂停调度, 将本机库迁入 `/opt/pug/local`, 更新命令入口和服务, 并在健康检查通过后清理旧文件. 迁移失败时恢复原命令入口和服务. 执行 `readlink /usr/local/bin/pug` 核对新路径 `/opt/pug/bin/pug`.
+
+迁移时, 已有的旧布局回滚文件单独保存在 `/opt/pug/backup/legacy`. 跨目录版本恢复请使用升级前的备份归档和对应版本的程序. 从新布局首次成功更新起, `sudo pug rollback` 可切换回上一个新布局版本.

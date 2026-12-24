@@ -17,7 +17,7 @@ async fn restore_manual_run_lookup_requires_a_session_and_matching_request() -> 
     seed_pair(&db).await?;
     sqlx::query(
         "WITH runs(origin,started,status,key) AS (
-             VALUES ('manual',60,'running',?), ('scheduled',120,'skipped',?)
+             VALUES ('manual',unixepoch()-60,'running',?), ('scheduled',unixepoch(),'skipped',?)
          )
          INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,request_id)
          SELECT t.id,t.task_key,'原任务','pug-task','v1',r.origin,r.started,r.status,r.key
@@ -80,13 +80,15 @@ async fn restore_manual_run_lookup_returns_the_original_result_after_an_edit() -
     let endpoint = format!("/api/tasks/{id}");
     let lookup = format!("{endpoint}/run?requestId={REQUEST}");
     // Seed the worker's record directly so this test is independent of systemd.
+    let started = system::unix_time() as i64 - 60;
     let run: i64 = sqlx::query_scalar(
         "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,request_id)
-         SELECT id,task_key,'原任务','pug-task',?2,'manual',60,'running',?3
+         SELECT id,task_key,'原任务','pug-task',?2,'manual',?3,'running',?4
          FROM main.task WHERE id=?1 RETURNING id",
     )
     .bind(id)
     .bind(task["revision"].as_str().unwrap())
+    .bind(started)
     .bind(REQUEST)
     .fetch_one(db.pool())
     .await?;
@@ -106,7 +108,7 @@ async fn restore_manual_run_lookup_returns_the_original_result_after_an_edit() -
     assert_ne!(current["revision"], task["revision"]);
     sqlx::query(
         "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,exit_code)
-         SELECT id,task_key,'新任务','pug-task',?2,'manual',120,'success',0
+         SELECT id,task_key,'新任务','pug-task',?2,'manual',unixepoch(),'success',0
          FROM main.task WHERE id=?1",
     )
     .bind(id)
@@ -131,7 +133,7 @@ async fn restore_manual_run_lookup_returns_the_original_result_after_an_edit() -
             saved,
             json!({
                 "id":run, "taskId":id, "name":"原任务", "user":"pug-task", "trigger":"manual",
-                "startedAt":60, "durationMs":42, "status":"failed", "exitCode":7
+                "startedAt":started, "durationMs":42, "status":"failed", "exitCode":7
             })
         );
     }

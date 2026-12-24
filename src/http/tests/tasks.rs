@@ -1,5 +1,6 @@
 mod backup;
 mod delete;
+mod history;
 mod lookup;
 mod reboot;
 
@@ -43,39 +44,6 @@ async fn task_writes_require_a_session() -> Result<()> {
             call(&app, path, method, json!({}), "").await.status(),
             StatusCode::UNAUTHORIZED
         );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn task_history_exposes_the_full_retained_set_and_a_short_overview() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let db = Accounts::open(&dir.path().join("test.db"), true).await?;
-    let (name, password) = db.initialize().await?.unwrap();
-    let cookie = format!("pug_session={}", db.login(&name, password).await?.unwrap());
-    // Interleave two tasks so filtering after the limit would lose half the rows.
-    seed_pair(&db).await?;
-    sqlx::query(
-        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<200)
-         INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output)
-         SELECT t.id,t.task_key,'原任务','pug-task','old','manual',n,'success','log'
-         FROM seq JOIN main.task t ON t.id=1+n%2 ORDER BY n",
-    )
-    .execute(db.pool())
-    .await?;
-    let app = router(&Config::default(), db)?;
-    for (path, count) in [("/api/tasks/runs", 30), ("/api/tasks/runs?taskId=2", 100)] {
-        let data = response_json(call(&app, path, "GET", Value::Null, &cookie).await).await?;
-        let rows = data.as_array().unwrap();
-        assert_eq!(rows.len(), count);
-        assert!(rows.iter().all(|row| row.get("output").is_none()));
-        assert!(
-            rows.windows(2)
-                .all(|pair| pair[0]["id"].as_i64() > pair[1]["id"].as_i64())
-        );
-        if count == 100 {
-            assert!(rows.iter().all(|row| row["taskId"] == 2));
-        }
     }
     Ok(())
 }

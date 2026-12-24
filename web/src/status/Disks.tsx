@@ -8,21 +8,26 @@ export function Disks({ disks }: Pick<Snapshot, 'disks'>) {
   return (
     <section className={styles.card}>
       <div className={styles.heading}>
-        <h2><HardDrive size={18} />磁盘</h2>
-        <span>{disks.length} 个挂载点</span>
+        <h2><HardDrive size={18} />物理磁盘</h2>
+        <span>{disks.length} 块</span>
       </div>
       <div className={styles.disks}>
         {disks.length === 0 && <p>暂无磁盘信息</p>}
-        {disks.map((disk, index) => {
-          const percent = usage(disk);
+        {disks.map(({ name, used, total }) => {
+          const percent = used === null ? null : usage({ used, total });
           return (
-            <div key={index}>
-              <div className={styles.mount}><b title={disk.mount}>{disk.mount}</b>
-                <span>{size(disk.used)} / {size(disk.total)}</span>
-                <strong>{percent.toFixed(1)}%</strong>
+            <div key={name}>
+              <div className={styles.disk}>
+                <b title={name}>{name}</b>
+                <span title="已挂载文件系统的已用空间 / 整盘容量">
+                  {used === null ? '占用未知' : size(used)} / {size(total)}
+                </span>
+                {percent !== null && <strong>{percent.toFixed(1)}%</strong>}
               </div>
-              <Progress value={percent} size={7} radius="xl" aria-label={disk.mount}
-                color={percent >= 90 ? 'red' : '#d48b51'} />
+              {percent !== null && (
+                <Progress value={percent} size={7} radius="xl" aria-label={`${name} 占用率`}
+                  color={percent >= 90 ? 'red' : '#d48b51'} />
+              )}
             </div>
           );
         })}

@@ -1,4 +1,4 @@
-"""Check host-local audit retention through the installed panel."""
+"""Check host-local audit and task run retention through the installed panel."""
 
 from contextlib import closing
 import sqlite3
@@ -53,6 +53,45 @@ class LogProbe:
         # Startup and the new login already have their own entries.
         login_record(self.probe)
         assert self.probe.request(self.query)["total"] == 0
+
+
+class RunLogProbe:
+    def __init__(self, probe, database, task, lookup):
+        self.request = probe.request
+        self.database = database
+        self.lookup = lookup
+        self.query = f"tasks/runs?taskId={task['id']}"
+        self.first = task["last"]["id"]
+        now = int(time.time())
+        # Put the original worker's output on the second page after one more
+        # real claim. Seed the remaining timestamps without changing the clock.
+        with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db:
+            db.execute("UPDATE task_run SET started_at=? WHERE id=?",
+                       (now - 89 * 86400, self.first))
+            copy = """
+                INSERT INTO task_run(task_id,task_key,name,user,revision,trigger,started_at,status)
+                SELECT task_id,task_key,name,user,revision,trigger,?,status FROM task_run WHERE id=?
+            """
+            db.executemany(copy, [(now - i * 60, self.first) for i in range(99, 0, -1)])
+            self.expired = db.execute(copy, (now - 91 * 86400, self.first)).lastrowid
+            db.commit()
+        self.request(f"tasks/runs/{self.expired}", expected=404)
+        last, _ = probe.run_task(task)
+        self.latest = last["id"]
+
+    def check_retained(self):
+        recent = self.request(self.query + "&limit=100")
+        assert len(recent) == 100 and recent[0]["id"] == self.latest
+        older = self.request(self.query + f"&limit=21&before={recent[-1]['id']}")
+        assert older == [self.request(self.lookup)] and older[0]["id"] == self.first
+        assert self.request(f"tasks/runs/{self.first}")["output"] == "manual\n"
+        with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as db:
+            assert db.execute("SELECT id FROM task_run WHERE id=?", (self.expired,)).fetchone() is None
+
+    def check_fresh(self):
+        assert not self.request(self.query + "&limit=21")
+        self.request(self.lookup, expected=404)
+        self.request(f"tasks/runs/{self.first}", expected=404)
 
 
 def check_worker_log(probe):

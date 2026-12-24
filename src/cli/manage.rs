@@ -16,9 +16,9 @@ pub fn systemctl(args: &[&str]) -> Result<()> {
 
 pub fn status() -> Result<()> {
     println!(
-        "Pug {}\nProgram: {}\nData directory: {}\nConfig: {}",
+        "Pug {}\nProgram: {}\nInstallation directory: {}\nConfig: {}",
         crate::VERSION,
-        super::BIN,
+        std::env::current_exe()?.display(),
         super::ROOT,
         super::CONFIG
     );

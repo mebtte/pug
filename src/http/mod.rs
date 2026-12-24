@@ -103,7 +103,7 @@ fn router_with_network(
         client: config.proxy.client()?,
     });
     if !cfg!(test) {
-        crate::audit::start(state.db.pool());
+        logs::start_cleanup(state.db.pool());
         state.network.clone().start();
     }
     let api = Router::new()

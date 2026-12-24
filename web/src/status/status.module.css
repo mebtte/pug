@@ -41,7 +41,7 @@
   color: var(--muted);
 }
 
-.heading, .detail, .value, .mount {
+.heading, .detail, .value, .disk {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -138,6 +138,8 @@
 
 .disks {
   display: grid;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 23px;
   max-height: 162px;
@@ -145,22 +147,23 @@
   margin-top: 20px;
 }
 
-.mount {
-  flex-wrap: nowrap;
+.disk {
   margin-bottom: 9px;
 }
 
-.mount b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.disk b {
+  overflow-wrap: anywhere;
   flex: 1;
 }
 
-.mount strong {
+.disk strong {
   color: #62584f;
   width: 4em;
   text-align: right;
+}
+
+@container (max-width: 19rem) {
+  .disk b { flex-basis: 100%; }
 }
 
 .host { grid-column: 1 / -1; }
@@ -194,6 +197,7 @@
 }
 @media (max-width: 43em) {
   .grid { grid-template-columns: minmax(0, 1fr); }
+  .disks { max-height: 255px; }
   .value strong { font-size: 32px; }
   .value { margin: 12px 0; }
   .host dl { grid-template-columns: minmax(0, 1fr); gap: 12px; }

@@ -89,11 +89,11 @@ export default function System() {
     gcTime: 0,
   });
   return (
-    <div style={{ maxWidth: 680 }}>
+    <>
       <div className={shared.pageHeader}><h1>系统</h1><RebootNow /></div>
       {system.isPending && <Pending />}
       {system.error && <Failure error={system.error} retry={system.refetch} />}
       {system.data && <SystemForm data={system.data} updatedAt={system.dataUpdatedAt} />}
-    </div>
+    </>
   );
 }

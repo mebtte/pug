@@ -1,6 +1,6 @@
 //! Only claim host resources created by Pug.
 use super::paths::{self, LINK, SERVICE, UNIT};
-use crate::cli::{BIN, CACHE, PROGRAM};
+use crate::cli::{BACKUP, BIN, CACHE, PROGRAM};
 use anyhow::{Result, ensure};
 use std::{fs, path::Path, process::Command};
 
@@ -35,12 +35,15 @@ pub struct Program {
     pub binary: bool,
     pub link: bool,
     pub unit: bool,
+    pub legacy: bool,
 }
 
 impl Program {
     pub fn inspect() -> Result<Self> {
         let dir = Path::new(PROGRAM);
         let managed = paths::exists(dir)?;
+        let legacy = super::legacy::active()?;
+        ensure!(!(managed && legacy), "Conflicting Pug installations");
         if managed {
             paths::check_dir(dir)?;
             ensure!(
@@ -52,20 +55,35 @@ impl Program {
         if binary {
             paths::check_file(Path::new(BIN))?;
         }
-        for dir in [dir.join("backup"), CACHE.into()] {
-            if paths::exists(&dir)? {
-                paths::check_dir(&dir)?;
+        for dir in [Path::new(BACKUP), Path::new(CACHE)] {
+            if paths::exists(dir)? {
+                paths::check_dir(dir)?;
                 ensure!(
-                    managed || fs::read_dir(&dir)?.next().is_none(),
+                    managed || fs::read_dir(dir)?.next().is_none(),
                     "Directory already in use: {}",
                     dir.display()
                 );
             }
         }
+        let (link, unit) = if legacy {
+            (
+                paths::exists(Path::new(LINK))?,
+                paths::exists(Path::new(UNIT))?,
+            )
+        } else {
+            (check_link(Path::new(LINK))?, check_unit(Path::new(UNIT))?)
+        };
+        // A copied installation tree can contain another host's executable,
+        // account sessions and historical data. Never delegate to it on import.
+        ensure!(
+            link || unit || !managed,
+            "Extract a Pug backup into an empty /opt/pug before installing"
+        );
         Ok(Self {
             binary,
-            link: check_link(Path::new(LINK))?,
-            unit: check_unit(Path::new(UNIT))?,
+            link,
+            unit,
+            legacy,
         })
     }
 

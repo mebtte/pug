@@ -38,7 +38,7 @@
   background-color: var(--brand-tint);
 }
 
-.toggle:focus-visible, .nav a:focus-visible {
+.toggle:focus-visible, .navItem:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
 }
@@ -59,22 +59,27 @@
   gap: 7px;
 }
 
-.nav a {
+.navItem {
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 0 18px;
+  width: 100%;
   height: 46px;
+  border: 0;
   border-radius: 11px;
+  background: transparent;
   font-size: 15px;
   font-weight: 500;
   color: #655f58;
   text-decoration: none;
+  cursor: pointer;
 }
 
-.nav a:hover { background: var(--surface); }
+.navItem:hover { background: var(--surface); }
+.navItem:disabled { cursor: wait; }
 
-.nav a[aria-current="page"] {
+.navItem[aria-current="page"] {
   color: var(--brand);
   font-weight: 650;
   background: var(--brand-tint);
@@ -83,33 +88,6 @@
 .footer {
   border-top: 1px solid var(--line);
   padding: 18px 0;
-}
-
-.identity {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: 7px;
-}
-
-.identity > span {
-  background: #f6f4f1;
-  color: #7e7061;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-}
-
-.identity strong {
-  flex: 1;
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .mobileBar { display: none; }
@@ -121,11 +99,9 @@
 .app[data-collapsed="true"] .logo { display: grid; justify-content: center; padding-inline: 0; }
 .app[data-collapsed="true"] .logo img { width: 37px; }
 
-.app[data-collapsed="true"] .nav a,
-.app[data-collapsed="true"] .identity {
+.app[data-collapsed="true"] .navItem {
   justify-content: center;
   padding: 0;
-  margin: 0;
 }
 
 .main {

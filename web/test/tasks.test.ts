@@ -4,8 +4,8 @@ import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../src/api/client.ts';
 import { execute, lookupRun, requestId, summary, uncertain, type Command } from '../src/tasks/api.ts';
 import { changed, definition, edit, problem, stale, type Fields } from '../src/tasks/form.ts';
-import { clearTaskHistory } from '../src/tasks/historyCache.ts';
-import type { Definition, Snapshot, Task } from '../src/tasks/types.ts';
+import { clearTaskHistory, historyQuery } from '../src/tasks/historyCache.ts';
+import type { Definition, Run, Snapshot, Task } from '../src/tasks/types.ts';
 
 const task: Task = {
   id: 1, name: '检查磁盘', user: 'pug-task', interpreter: 'bash', code: 'df -h', timeout: 10,
@@ -164,22 +164,62 @@ test('deletion carries only the saved revision, including retries after an absen
   assert.equal(uncertain(new DOMException('cancelled', 'AbortError')), false);
 });
 
+function result(taskId: number, id: number): Run {
+  return {
+    taskId, id, user: 'pug-task', name: '检查磁盘', trigger: 'scheduled',
+    startedAt: 120, durationMs: 100, status: 'success', exitCode: 0,
+  };
+}
+
+test('history requests follow the selected task and keep older pages stable as runs arrive', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([]));
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const first = historyQuery(3, undefined, [result(3, 42)]);
+  const older = historyQuery(3, 23, [result(3, 42)]);
+  for (const query of [historyQuery(), first, older, historyQuery(4)]) {
+    await client.fetchQuery(query);
+  }
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+    '/api/tasks/runs', '/api/tasks/runs?taskId=3&limit=21',
+    '/api/tasks/runs?taskId=3&limit=21&before=23', '/api/tasks/runs?taskId=4&limit=21',
+  ]);
+  assert.ok(fetch.mock.calls.every(call => call.arguments[1]?.method === 'GET'));
+  assert.notDeepEqual(historyQuery(3, undefined, [result(3, 43)]).queryKey, first.queryKey);
+  assert.deepEqual(historyQuery(3, 23, [result(3, 43)]).queryKey, older.queryKey);
+});
+
+test('the first page keeps polling when skips push an active run out of view', t => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const active: Run = { ...result(3, 1), status: 'running', durationMs: null, exitCode: null };
+  const interval = (before?: number) => {
+    const options = historyQuery(3, before, [active]);
+    const query = client.getQueryCache().build(client, { ...options, queryKey: [...options.queryKey] });
+    query.setData([{ ...result(3, 42), status: 'skipped' }]);
+    assert.ok(typeof options.refetchInterval === 'function');
+    return options.refetchInterval(query);
+  };
+  assert.equal(interval(), 2000);
+  assert.equal(interval(43), false);
+});
+
 test('deletion clears the task history and its output before the overview reloads', () => {
   const client = new QueryClient();
-  const removed = { taskId: 1, id: 41 };
-  const kept = { taskId: 2, id: 42 };
-  const overview = ['task-runs', undefined];
+  const removed = result(1, 41);
+  const kept = result(2, 42);
+  const overview = historyQuery().queryKey;
   client.setQueryData(overview, [kept, removed]);
   for (const run of [removed, kept]) {
-    client.setQueryData(['task-runs', run.taskId], [run]);
+    client.setQueryData(historyQuery(run.taskId, 45).queryKey, [run]);
     client.setQueryData(['task-output', run.id], { ...run, output: 'log' });
   }
   clearTaskHistory(client, 1);
   assert.deepEqual(client.getQueryData(overview), [kept]);
   assert.ok(client.getQueryState(overview)?.isInvalidated);
-  assert.deepEqual(client.getQueryData(['task-runs', 1]), []);
+  assert.deepEqual(client.getQueryData(historyQuery(1, 45).queryKey), []);
   assert.equal(client.getQueryData(['task-output', 41]), undefined);
-  assert.deepEqual(client.getQueryData(['task-runs', 2]), [kept]);
+  assert.deepEqual(client.getQueryData(historyQuery(2, 45).queryKey), [kept]);
   assert.deepEqual(client.getQueryData(['task-output', 42]), { ...kept, output: 'log' });
   client.clear();
 });

@@ -56,11 +56,16 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         b"[http]\nport = 18500\nbase_path = \"/ops/\"\n[tasks]\nusers = [\"root\"]\n",
         0o600,
     )?;
-    let local = tempfile::tempdir()?;
+    let local = root.join("local");
+    paths::private_dir(&local)?;
+    for name in ["bin", "backup", "cache"] {
+        paths::private_dir(&root.join(name))?;
+        fs::write(root.join(name).join("pug"), "host-only")?;
+    }
     let db = Accounts::with_local(
         &root.join("data/pug.db"),
-        &local.path().join("task-runs.db"),
-        &local.path().join("sessions.db"),
+        &local.join("task-runs.db"),
+        &local.join("sessions.db"),
     )
     .await?;
     let (_, password) = db.initialize().await?.unwrap();
@@ -101,7 +106,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
 
     sqlx::query(
         "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output)
-         SELECT id,task_key,'backup','root',?,'manual',60,'success','source-only output'
+         SELECT id,task_key,'backup','root',?,'manual',unixepoch(),'success','source-only output'
          FROM main.task WHERE id=?",
     )
     .bind(&saved.revision)
@@ -112,8 +117,20 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     check_portable_tables(&db).await?;
     db.close().await;
     Accounts::prepare_backup(&root.join("data/pug.db")).await?;
-    // Audit exactly what a whole-directory backup carries, including hidden
-    // files. Adding another portable data source requires updating this test.
+    // Inspect an actual stopped backup, including all hidden entries.
+    let target = tempfile::tempdir()?;
+    let dest = target.path().join("pug");
+    assert!(fresh(&dest)?);
+    let output = tempfile::tempdir()?;
+    let archive = crate::backup::backup_for_restore(root, &output.path().canonicalize()?).await?;
+    let extracted = std::process::Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(target.path())
+        .status()?;
+    assert!(extracted.success());
+    source.close()?;
     let files = |path: &std::path::Path| -> Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in fs::read_dir(path)? {
@@ -122,37 +139,26 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         names.sort();
         Ok(names)
     };
-    assert_eq!(files(root)?, ["config.toml", "data"]);
-    assert_eq!(files(&root.join("data"))?, ["pug.db"]);
+    assert_eq!(files(&dest)?, ["config.toml", "data"]);
+    assert_eq!(files(&dest.join("data"))?, ["pug.db"]);
     let digest = Sha256::digest(token.as_bytes());
-    let bytes = fs::read(root.join("data/pug.db"))?;
+    let bytes = fs::read(dest.join("data/pug.db"))?;
     for secret in [&digest[..], b"source-only output"] {
         assert!(!bytes.windows(secret.len()).any(|b| b == secret));
     }
-    let target = tempfile::tempdir()?;
-    let dest = target.path();
-    assert!(fresh(dest)?);
-    // Copy the entire tree without a filter or special handling for SQLite.
-    let copy = std::process::Command::new("cp")
-        .arg("-a")
-        .arg(root.join("."))
-        .arg(dest)
-        .status()?;
-    assert!(copy.success());
-    source.close()?;
-
-    assert!(!fresh(dest)?);
+    assert!(!fresh(&dest)?);
     let config = Config::load(&dest.join("config.toml"))?;
     assert_eq!(config.http.port, 18500);
     assert_eq!(config.http.base_path.as_str(), "/ops/");
     assert_eq!(config.tasks.users, ["root"]);
     let file = dest.join("data/pug.db");
     Accounts::restore(&file).await?;
-    let other_host = tempfile::tempdir()?;
+    let other_host = dest.join("local");
+    paths::private_dir(&other_host)?;
     let restored = Accounts::with_local(
         &file,
-        &other_host.path().join("task-runs.db"),
-        &other_host.path().join("sessions.db"),
+        &other_host.join("task-runs.db"),
+        &other_host.join("sessions.db"),
     )
     .await?;
     check_portable_tables(&restored).await?;

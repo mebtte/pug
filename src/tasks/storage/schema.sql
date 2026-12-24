@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS history.task_run (
     UNIQUE (task_key, request_id)
 );
 CREATE INDEX IF NOT EXISTS history.task_history ON task_run(task_key, id DESC);
+CREATE INDEX IF NOT EXISTS history.task_expiry ON task_run(started_at) WHERE status <> 'running';
 -- The systemd script unit is named by its numeric ID on this host.
 CREATE UNIQUE INDEX IF NOT EXISTS history.task_running ON task_run(task_id) WHERE status = 'running';
 CREATE UNIQUE INDEX IF NOT EXISTS history.task_minute ON task_run(task_key, started_at / 60) WHERE trigger = 'scheduled';

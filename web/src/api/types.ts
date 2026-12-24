@@ -13,7 +13,7 @@ export type Snapshot = {
   cpu: { model: string; cores: number; usage: number; load: number[] };
   memory: Usage & { available: number };
   swap: Usage;
-  disks: Array<Usage & { mount: string }>;
+  disks: Array<{ name: string; total: number; used: number | null }>;
   network: {
     rx: number | null;
     tx: number | null;

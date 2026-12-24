@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection};
 
-use super::{Action, Error, Result, Tasks, runner::Outcome};
+use super::{Action, Error, Result, Tasks, runner::Outcome, storage::cutoff};
 
-const PER_TASK: i64 = 100;
+const MAX_PAGE_SIZE: i64 = 100;
 
 // Polling endpoints intentionally select only metadata. Load the bounded
 // stdout/stderr transcript on demand when the user expands a single row.
@@ -17,7 +17,15 @@ const FIELDS: &str =
 // The same host can retain history from a different portable database.
 const VISIBLE_RUNS: &str = "(SELECT r.* FROM history.task_run r
     JOIN main.task t ON t.id=r.task_id AND t.task_key=r.task_key
-    WHERE t.definition IS NOT NULL)";
+    WHERE t.definition IS NOT NULL AND (r.status='running' OR r.started_at>=?))";
+
+// Both the list and the editor prefer the active worker over newer skips.
+// Probe the running and history indexes separately to avoid sorting 90 days of runs.
+const LATEST_ID: &str = "COALESCE(
+    (SELECT id FROM history.task_run
+     WHERE task_id=t.id AND task_key=t.task_key AND status='running'),
+    (SELECT id FROM history.task_run
+     WHERE task_id=t.id AND task_key=t.task_key AND started_at>=? ORDER BY id DESC LIMIT 1))";
 
 #[derive(Debug, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,21 +47,6 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    pub(super) async fn prune(db: &mut SqliteConnection, task_key: &str) -> Result<()> {
-        // Count the active run toward the quota and protect its result slot
-        // even if a long job has accumulated more than 100 skipped triggers.
-        sqlx::query(
-            "DELETE FROM history.task_run WHERE id IN (
-                SELECT id FROM history.task_run WHERE task_key=?
-                ORDER BY (status='running') DESC, id DESC LIMIT -1 OFFSET ?)",
-        )
-        .bind(task_key)
-        .bind(PER_TASK)
-        .execute(db)
-        .await?;
-        Ok(())
-    }
-
     pub(super) async fn retry(
         db: &mut SqliteConnection,
         task_key: &str,
@@ -62,26 +55,23 @@ impl Run {
     ) -> Result<Option<Self>> {
         // Reuse a result only for the same task version, including its timezone.
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM history.task_run WHERE task_key=? AND request_id=? AND revision=?"
+            "SELECT {FIELDS} FROM history.task_run WHERE task_key=? AND request_id=? AND revision=?
+             AND (status='running' OR started_at>=?)"
         ))
         .bind(task_key)
         .bind(key)
         .bind(base)
+        .bind(cutoff())
         .fetch_optional(db)
         .await?)
     }
 
     pub(super) async fn latest(db: &mut SqliteConnection) -> Result<HashMap<i64, Self>> {
-        // Probe the running and history indexes for each current task. A newer
-        // skipped occurrence must not hide an active process in the UI.
         let rows = sqlx::query_as::<_, Self>(&format!(
             "SELECT {FIELDS} FROM history.task_run WHERE id IN (
-                SELECT COALESCE(
-                    (SELECT id FROM history.task_run
-                     WHERE task_id=t.id AND task_key=t.task_key AND status='running'),
-                    (SELECT MAX(id) FROM history.task_run WHERE task_id=t.id AND task_key=t.task_key))
-                FROM main.task t WHERE t.definition IS NOT NULL)"
+                SELECT {LATEST_ID} FROM main.task t WHERE t.definition IS NOT NULL)"
         ))
+        .bind(cutoff())
         .fetch_all(db)
         .await?;
         Ok(rows.into_iter().map(|r| (r.task_id, r)).collect())
@@ -89,8 +79,10 @@ impl Run {
 
     pub(super) async fn last(db: &mut SqliteConnection, id: i64) -> Result<Option<Self>> {
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM {VISIBLE_RUNS} WHERE task_id=? ORDER BY (status='running') DESC, id DESC LIMIT 1"
+            "SELECT {FIELDS} FROM history.task_run WHERE id=(
+                SELECT {LATEST_ID} FROM main.task t WHERE t.id=? AND t.definition IS NOT NULL)"
         ))
+        .bind(cutoff())
         .bind(id)
         .fetch_optional(db)
         .await?)
@@ -115,6 +107,7 @@ impl Tasks {
             "SELECT {FIELDS} FROM {VISIBLE_RUNS}
              WHERE task_id=? AND request_id=? AND trigger='manual'"
         ))
+        .bind(cutoff())
         .bind(task_id)
         .bind(key)
         .fetch_optional(&self.db)
@@ -122,28 +115,43 @@ impl Tasks {
     }
 
     pub(crate) async fn history(&self, task: Option<i64>) -> Result<Vec<Run>> {
-        let rows =
-            match task {
-                Some(id) => sqlx::query_as(&format!(
-                    "SELECT {FIELDS} FROM {VISIBLE_RUNS} WHERE task_id=? ORDER BY id DESC LIMIT ?"
-                ))
-                .bind(id)
-                .bind(PER_TASK)
-                .fetch_all(&self.db)
-                .await?,
-                None => {
-                    sqlx::query_as(&format!(
-                        "SELECT {FIELDS} FROM {VISIBLE_RUNS} ORDER BY id DESC LIMIT 30"
-                    ))
-                    .fetch_all(&self.db)
-                    .await?
-                }
-            };
-        Ok(rows)
+        if let Some(id) = task {
+            return self.task_history(id, None, None).await;
+        }
+        Ok(sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM {VISIBLE_RUNS} ORDER BY id DESC LIMIT 30"
+        ))
+        .bind(cutoff())
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    pub(crate) async fn task_history(
+        &self,
+        id: i64,
+        before: Option<i64>,
+        limit: Option<i64>,
+    ) -> Result<Vec<Run>> {
+        let limit = limit.unwrap_or(MAX_PAGE_SIZE);
+        if before.is_some_and(|id| id <= 0) || !(1..=MAX_PAGE_SIZE).contains(&limit) {
+            return Err(Error::Invalid("请检查运行编号和每页记录数"));
+        }
+        // Seek by run ID so new arrivals cannot move older records across pages.
+        Ok(sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM {VISIBLE_RUNS}
+             WHERE task_id=? AND id<? ORDER BY id DESC LIMIT ?"
+        ))
+        .bind(cutoff())
+        .bind(id)
+        .bind(before.unwrap_or(i64::MAX))
+        .bind(limit)
+        .fetch_all(&self.db)
+        .await?)
     }
 
     pub(crate) async fn run(&self, id: i64) -> Result<Run> {
         sqlx::query_as(&format!("SELECT * FROM {VISIBLE_RUNS} WHERE id=?"))
+            .bind(cutoff())
             .bind(id)
             .fetch_optional(&self.db)
             .await?

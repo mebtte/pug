@@ -1,5 +1,4 @@
-//! Portable state is identified by the configuration and account database.
-//! The installation marker belongs to the host, never to a new data volume.
+//! The backup archive supplies the configuration and account database.
 use super::paths;
 use anyhow::Result;
 use std::{fs, path::Path};
@@ -24,7 +23,7 @@ pub fn fresh(root: &Path) -> Result<bool> {
         return Ok(true);
     }
     paths::check_dir(root)?;
-    // An empty directory (including an empty mounted volume) is a first install.
+    // An empty directory is a first install.
     // An incomplete backup must never generate a replacement administrator.
     for entry in fs::read_dir(root)? {
         let entry = entry?;

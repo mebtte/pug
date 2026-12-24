@@ -136,7 +136,6 @@ impl Tasks {
                 .write(&mut tx, Category::Tasks, Outcome::Info, action, &detail)
                 .await?;
         }
-        Run::prune(&mut tx, &row.task_key).await?;
         tx.commit().await?;
         Ok(Some((run, status == "running")))
     }

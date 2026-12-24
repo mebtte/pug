@@ -17,8 +17,9 @@ type Validation<T> = Result<T, &'static str>;
 fn reserved(path: &Path) -> bool {
     [
         cli::ROOT,
-        cli::PROGRAM,
-        cli::CACHE,
+        // Also reserve split installations during the one-time upgrade.
+        cli::LEGACY_PROGRAM,
+        "/var/cache/pug",
         "/var/lib/pug",
         "/var/lib/pug-task",
         "/var/lib/private/pug-task",

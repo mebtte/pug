@@ -1,5 +1,8 @@
 use super::*;
-use crate::update::switch::{self, Candidate};
+use crate::update::{
+    layout::Layout,
+    switch::{self, Candidate},
+};
 use flate2::{Compression, write::GzEncoder};
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 use tar::EntryType;
@@ -36,17 +39,15 @@ async fn verifies_download_before_opening_the_archive() -> Result<()> {
 #[tokio::test]
 async fn restore_release_archive_can_upgrade_and_roll_back() -> Result<()> {
     let program = tempfile::tempdir()?;
-    let root = program.path();
-    let backup = root.join("backup");
-    fs::create_dir(&backup)?;
-    let binary = root.join("pug");
+    let layout = Layout::test(program.path())?;
+    let binary = layout.program.join("pug");
     let script = b"#!/bin/sh\necho 'pug 1.2.3'\n";
     fs::write(&binary, script)?;
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     let cache = tempfile::tempdir()?;
     let package = cache.path().join("pug-1.2.3-linux-arm64.tar.gz");
     let status = Command::new("tar")
-        .current_dir(root)
+        .current_dir(&layout.program)
         .env("COPYFILE_DISABLE", "1")
         .args(["--format=ustar", "-czf"])
         .arg(&package)
@@ -55,13 +56,14 @@ async fn restore_release_archive_can_upgrade_and_roll_back() -> Result<()> {
     ensure!(status.success(), "Release packaging failed");
     let bytes = fs::read(&package)?;
     fs::remove_file(&package)?;
-    fs::write(&binary, b"original")?;
+    let original = b"#!/bin/sh\necho 'pug 1.2.2'\n";
+    fs::write(&binary, original)?;
 
     let path = stage(response(&bytes), asset(&bytes), cache.path()).await?;
     assert_eq!(fs::read(&path)?, script);
     assert_eq!(path.metadata()?.permissions().mode() & 0o777, 0o755);
     switch::activate(
-        root,
+        &layout,
         Candidate::Upgrade(&path),
         "1.2.2",
         "1.2.3",
@@ -79,9 +81,12 @@ async fn restore_release_archive_can_upgrade_and_roll_back() -> Result<()> {
     );
     assert_eq!(cache.path().read_dir()?.count(), 0);
     assert_eq!(fs::read(&binary)?, script);
-    assert_eq!(switch::previous(&backup)?, "1.2.2");
-    switch::activate(root, Candidate::Backup, "1.2.3", "1.2.2", async |_| Ok(())).await?;
-    assert_eq!(fs::read(&binary)?, b"original");
+    assert_eq!(switch::previous(&layout.backup)?, "1.2.2");
+    switch::activate(&layout, Candidate::Backup, "1.2.3", "1.2.2", async |_| {
+        Ok(())
+    })
+    .await?;
+    assert_eq!(fs::read(&binary)?, original);
     Ok(())
 }
 

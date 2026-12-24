@@ -104,6 +104,8 @@ async fn run_result(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct History {
     task_id: Option<i64>,
+    before: Option<i64>,
+    limit: Option<i64>,
 }
 
 async fn history(
@@ -111,7 +113,12 @@ async fn history(
     State(app): State<App>,
     Query(query): Query<History>,
 ) -> Result<Json<Vec<Run>>, ApiError> {
-    Ok(Json(app.tasks.history(query.task_id).await?))
+    let rows = match (query.task_id, query.before, query.limit) {
+        (task, None, None) => app.tasks.history(task).await?,
+        (Some(id), before, limit) => app.tasks.task_history(id, before, limit).await?,
+        _ => return Err(Error::Invalid("请指定要查看运行日志的任务").into()),
+    };
+    Ok(Json(rows))
 }
 
 async fn output(

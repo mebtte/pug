@@ -41,7 +41,7 @@ export default function Settings({ username, onAccountUpdated }: { username: str
   return (
     <>
       <div className={shared.pageHeader}><h1>设置</h1></div>
-      <Stack gap="lg" maw={680}>
+      <Stack gap="lg">
         <AccountForm key={username} username={username} onSaved={onAccountUpdated} />
         <section className={shared.panel}>
           {current.isPending ? <Pending /> : current.error ? <Failure error={current.error} retry={current.refetch} /> : (

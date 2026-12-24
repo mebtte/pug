@@ -23,7 +23,7 @@ impl Accounts {
             let path = Path::new(&sidecar);
             ensure!(
                 !path.try_exists()?,
-                "{} is still present. Close other connections and run pug stop again before backing up",
+                "{} is still present. Close other connections and retry pug stop",
                 path.display()
             );
         }
@@ -39,7 +39,7 @@ async fn checkpoint(db: &mut SqliteConnection) -> Result<()> {
         .await?;
     ensure!(
         busy == 0,
-        "Database busy. Close other connections and run pug stop again before backing up"
+        "Database busy. Close other connections and retry pug stop"
     );
     Ok(())
 }
