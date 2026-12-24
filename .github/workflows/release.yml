@@ -9,11 +9,16 @@ permissions:
 
 env:
   PUG_VERSION: ${{ github.ref_name }}
-  PUG_UPDATE_PUBLIC_KEY: ${{ vars.PUG_UPDATE_PUBLIC_KEY }}
+
+# Publish one release at a time.
+concurrency:
+  group: pug-release
+  queue: max
 
 jobs:
   build:
-    if: github.repository == 'mebtte/pug' && github.event.created
+    # Gate every job before GitHub allocates a runner or expands the build matrix.
+    if: &upstream_release github.repository == 'mebtte/pug' && github.event.created && !github.event.deleted
     strategy:
       matrix:
         include:
@@ -23,10 +28,6 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Check release configuration
-        run: |
-          [[ "$PUG_VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]
-          [[ "$PUG_UPDATE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -53,29 +54,33 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: *upstream_release
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pug-linux-*
           merge-multiple: true
           path: dist
-      - name: Sign release manifest
-        working-directory: dist
-        env:
-          PUG_UPDATE_PRIVATE_KEY: ${{ secrets.PUG_UPDATE_PRIVATE_KEY }}
-        run: python3 -I ../scripts/release-sign.py
       - name: Publish complete release
         working-directory: dist
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The CLI creates a draft, uploads all four assets, then publishes it.
+          # Check both binaries against the updater's size limit before publication.
+          assets=(pug-linux-amd64 pug-linux-arm64)
+          for asset in "${assets[@]}"; do
+            [[ -f "$asset" && ! -L "$asset" ]] || exit 1
+            size=$(wc -c < "$asset")
+            if (( size <= 0 || size > 256 * 1024 * 1024 )); then
+              echo "::error::Invalid size for $asset ($size bytes)"
+              exit 1
+            fi
+          done
+          # gh uploads both assets to a draft before GitHub locks the published release.
           gh release create "$PUG_VERSION" --verify-tag --generate-notes \
-            --title "Pug $PUG_VERSION" pug-linux-amd64 pug-linux-arm64 manifest.json manifest.json.sig
+            --title "Pug $PUG_VERSION" "${assets[@]}"

@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Group, Select, Stack, Text, TextInput } from '@mantine/core';
 import { Check, Clock3, Globe2, Server } from 'lucide-react';
 import { request } from '../api/client';
 import type { SystemInfo, Preferences } from '../api/types';
+import { useClock } from '../shared/useClock';
+import { RebootNow } from '../reboot/RebootNow';
 import { Failure, Pending } from '../shared/Feedback';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
@@ -14,15 +16,10 @@ import { publish } from '../api/revision';
 import { update } from './update';
 
 function Clock({ time, updatedAt, timezone }: { time: number; updatedAt: number; timezone: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const elapsed = Math.max(0, (now - updatedAt) / 1000);
+  const now = useClock(time, updatedAt);
   return (
-    <Group gap={6} c="var(--muted)">
-      <Clock3 size={15} /> <Text size="sm">当前时间 {localTime(time + elapsed, timezone)}</Text>
+    <Group gap={6} c="var(--muted)" wrap="nowrap">
+      <Clock3 size={15} /> <Text size="sm">当前时间 {localTime(now, timezone)}</Text>
     </Group>
   );
 }
@@ -54,7 +51,7 @@ function SystemForm({ data, updatedAt }: { data: SystemInfo; updatedAt: number }
   }
 
   return (
-    <form onSubmit={submit} className={shared.panel} style={{ maxWidth: 680 }}>
+    <form onSubmit={submit} className={shared.panel}>
       <Stack gap={25}>
         <TextInput label="设备名" size="md" required withAsterisk={false} maxLength={64}
           value={prefs.hostname} onChange={(event) => change({ hostname: event.target.value })}
@@ -92,11 +89,11 @@ export default function System() {
     gcTime: 0,
   });
   return (
-    <>
-      <div className={shared.pageHeader}><h1>系统</h1></div>
+    <div style={{ maxWidth: 680 }}>
+      <div className={shared.pageHeader}><h1>系统</h1><RebootNow /></div>
       {system.isPending && <Pending />}
       {system.error && <Failure error={system.error} retry={system.refetch} />}
       {system.data && <SystemForm data={system.data} updatedAt={system.dataUpdatedAt} />}
-    </>
+    </div>
   );
 }

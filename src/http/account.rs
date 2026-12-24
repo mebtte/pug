@@ -9,6 +9,10 @@ use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 
 use super::{ApiError, App, Session, security, session};
+use crate::audit::{
+    Category::Auth,
+    Outcome::{Failure, Success},
+};
 use crate::auth::{ChangeResult, validate_password, validate_username};
 
 #[derive(Deserialize)]
@@ -27,7 +31,10 @@ pub async fn save(
     jar: CookieJar,
     Json(input): Json<Change>,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
-    let username = input.username.as_deref().filter(|u| *u != session.username);
+    let username = input
+        .username
+        .as_deref()
+        .filter(|u| *u != session.actor.name);
     let password = input.new_password;
     if username.is_none() && password.is_none() {
         return Err(ApiError(
@@ -58,10 +65,13 @@ pub async fn save(
 
     // Password checks share the login attempt limit, including behind trusted proxies.
     let (ip, _) = security::client(peer.ip(), &headers, &state.trusted);
-    if !state.limit.allow(ip) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "请稍后重试"));
-    }
-    match state
+    session::check_attempt(&state, ip).await?;
+    let action = match (username.is_some(), password.is_some()) {
+        (true, true) => "修改用户名和密码",
+        (true, false) => "修改用户名",
+        _ => "修改密码",
+    };
+    let result = match state
         .db
         .change(&session.token, input.current_password, username, password)
         .await?
@@ -72,5 +82,20 @@ pub async fn save(
             state.limit.clear(ip);
             Ok(session::clear_cookie(&state, jar))
         }
-    }
+    };
+    let (outcome, detail) = match &result {
+        Ok(_) => (
+            Success,
+            match username {
+                Some(name) => format!("新用户名 {name}, 已注销所有会话"),
+                None => "已注销所有会话".to_owned(),
+            },
+        ),
+        Err(err) => (Failure, err.1.to_owned()),
+    };
+    session
+        .actor
+        .record(state.db.pool(), Auth, outcome, action, &detail)
+        .await;
+    result
 }

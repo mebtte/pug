@@ -75,18 +75,31 @@ pub fn client(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> (IpAddr, 
     (addr, tls)
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Attempt {
+    Allowed,
+    FirstBlocked,
+    Blocked,
+}
+
 #[derive(Default)]
 pub struct LoginLimit(Mutex<HashMap<IpAddr, (u32, Instant)>>);
 impl LoginLimit {
-    pub fn allow(&self, addr: IpAddr) -> bool {
+    pub fn check(&self, addr: IpAddr) -> Attempt {
         let mut attempts = self.0.lock().unwrap();
         attempts.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(60));
         if attempts.len() >= 4096 && !attempts.contains_key(&addr) {
-            return false;
+            return Attempt::Blocked;
         }
         let (count, _) = attempts.entry(addr).or_insert_with(|| (0, Instant::now()));
         *count = count.saturating_add(1);
-        *count <= 10
+        // Emit one rate limit event per window. Repeated blocked requests
+        // must stay cheap, including while a client floods the login route.
+        match *count {
+            1..=10 => Attempt::Allowed,
+            11 => Attempt::FirstBlocked,
+            _ => Attempt::Blocked,
+        }
     }
     pub fn clear(&self, addr: IpAddr) {
         self.0.lock().unwrap().remove(&addr);
@@ -126,10 +139,11 @@ mod tests {
         let ip = "127.0.0.1".parse().unwrap();
         let limit = LoginLimit::default();
         for _ in 0..10 {
-            assert!(limit.allow(ip));
+            assert_eq!(limit.check(ip), Attempt::Allowed);
         }
-        assert!(!limit.allow(ip));
+        assert_eq!(limit.check(ip), Attempt::FirstBlocked);
+        assert_eq!(limit.check(ip), Attempt::Blocked);
         limit.clear(ip);
-        assert!(limit.allow(ip));
+        assert_eq!(limit.check(ip), Attempt::Allowed);
     }
 }

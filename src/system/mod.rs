@@ -1,13 +1,15 @@
 mod monitor;
 mod settings;
 mod snapshot;
+mod traffic;
 
-pub use monitor::subscribe;
+pub(crate) use monitor::Monitor;
 pub(crate) use settings::ACCESS as SETTINGS_LOCK;
 pub use settings::{Conflict, Settings, apply, read};
 pub use snapshot::Snapshot;
+pub(crate) use traffic::{DailyTraffic, initialize as initialize_traffic};
 
-fn unix_time() -> u64 {
+pub(crate) fn unix_time() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

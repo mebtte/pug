@@ -3,14 +3,12 @@ fn main() {
     println!("cargo:rerun-if-changed=web/dist");
     println!("cargo:rustc-check-cfg=cfg(with_ui)");
     println!("cargo:rustc-check-cfg=cfg(pug_release)");
-    // Local builds also use --release for speed. Only an upstream tag build
-    // can opt into online updates, even if a developer has set a public key.
+    // Only optimized builds from an upstream tag offer online updates.
     for name in [
         "GITHUB_ACTIONS",
         "GITHUB_REPOSITORY",
         "GITHUB_REF",
         "PUG_VERSION",
-        "PUG_UPDATE_PUBLIC_KEY",
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -22,11 +20,6 @@ fn main() {
         && !version.is_empty()
         && env("GITHUB_REF") == format!("refs/tags/{version}")
     {
-        let key = env("PUG_UPDATE_PUBLIC_KEY");
-        assert!(
-            key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Expected a release verification key"
-        );
         println!("cargo:rustc-cfg=pug_release");
     }
     // Development can use the separate Vite server. A release always ships its UI.

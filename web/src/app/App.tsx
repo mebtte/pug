@@ -5,10 +5,13 @@ import { readSession, replaceSession } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import { Status } from '../status/Status';
 import { Layout } from './Layout';
+import { loginDestination } from './sidebar';
 import styles from './app.module.css';
 
 const System = lazy(() => import('../system/System'));
-const Reboot = lazy(() => import('../reboot/Reboot'));
+const Network = lazy(() => import('../network/Network'));
+const Tasks = lazy(() => import('../tasks/Tasks'));
+const Logs = lazy(() => import('../logs/Logs'));
 const Settings = lazy(() => import('../settings/Settings'));
 const Login = lazy(() => import('../login/Login'));
 
@@ -48,19 +51,20 @@ export function App() {
   }
   if (!session.data) {
     if (location.pathname !== '/login') {
-      return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+      return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
     }
     return <Suspense fallback={<Pending />}><Login accountUpdated={accountUpdated} /></Suspense>;
   }
 
-  const from = location.state?.from;
-  const redirect = ['/reboot', '/system', '/settings'].includes(from) ? from : '/';
+  const redirect = loginDestination(location.state?.from);
   return (
     <Layout username={session.data.username}>
       <Routes>
         <Route path="/" element={<Status />} />
-        <Route path="/reboot" element={<Suspense fallback={<Pending />}><Reboot /></Suspense>} />
+        <Route path="/network" element={<Suspense fallback={<Pending />}><Network /></Suspense>} />
+        <Route path="/tasks" element={<Suspense fallback={<Pending />}><Tasks /></Suspense>} />
         <Route path="/system" element={<Suspense fallback={<Pending />}><System /></Suspense>} />
+        <Route path="/logs" element={<Suspense fallback={<Pending />}><Logs /></Suspense>} />
         <Route path="/settings" element={
           <Suspense fallback={<Pending />}>
             <Settings username={session.data.username} onAccountUpdated={onAccountUpdated} />

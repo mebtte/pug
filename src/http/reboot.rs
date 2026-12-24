@@ -1,58 +1,87 @@
-use axum::{
-    Json,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
+use axum::{Json, extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ApiError, Session};
-use crate::{reboot, system};
-
-pub async fn get(_: Session) -> Result<Json<reboot::Schedule>, ApiError> {
-    Ok(Json(reboot::read().await?))
-}
+use super::{ApiError, App, Session};
+use crate::{
+    audit::{Category::System, Outcome},
+    cli::lock::Busy,
+    reboot, system,
+};
 
 pub async fn history(_: Session) -> Result<Json<Value>, ApiError> {
     let records = reboot::history::read().await?;
-    Ok(Json(
-        json!({"records":records,"timezone":system::local_timezone()}),
-    ))
+    Ok(Json(json!({
+        "records": records,
+        "timezone": system::local_timezone(),
+        "time": system::unix_time(),
+        "uptime": sysinfo::System::uptime().ok(),
+    })))
 }
 
 #[derive(Deserialize)]
-pub struct Change {
-    revision: Option<String>,
-    plans: Vec<reboot::Plan>,
+#[serde(deny_unknown_fields)]
+pub struct Confirmation {
+    #[serde(default)]
+    confirm: bool,
 }
 
-pub async fn save(_: Session, Json(input): Json<Change>) -> Response {
-    let Some(base) = input.revision.filter(|s| !s.is_empty()) else {
-        return ApiError(StatusCode::PRECONDITION_REQUIRED, "请先读取当前重启计划").into_response();
-    };
-    match reboot::save(base, input.plans).await {
-        Ok(saved) => Json(saved).into_response(),
-        Err(err) => {
-            if let Some(reboot::Conflict(current)) = err.downcast_ref::<reboot::Conflict>() {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(json!({"error":"重启计划或时区已更改, 请核对最新值","current":current})),
+pub(super) fn confirm(confirmed: bool) -> Result<(), ApiError> {
+    if !confirmed {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "请确认立即重启主机",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn now(
+    session: Session,
+    State(app): State<App>,
+    Json(input): Json<Confirmation>,
+) -> Result<StatusCode, ApiError> {
+    confirm(input.confirm)?;
+    let request = (app.tasks.reboot)();
+    // A reboot can close the HTTP connection or stop the service before
+    // systemd returns. Commit who requested it before handing off the job.
+    tokio::spawn(async move {
+        if request.is_ok() {
+            session
+                .actor
+                .record(
+                    app.db.pool(),
+                    System,
+                    Outcome::Info,
+                    "请求立即重启",
+                    "管理员已确认重启主机",
                 )
-                    .into_response();
-            }
-            if err.is::<reboot::Invalid>() {
+                .await;
+        }
+        let result = reboot::request::execute(request).await.map_err(|error| {
+            if error.is::<Busy>() {
                 return ApiError(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "请检查星期, 时间及重复的重启计划",
-                )
-                .into_response();
+                    StatusCode::LOCKED,
+                    "系统忙或已有重启请求, 请稍后核对主机状态",
+                );
             }
-            tracing::warn!(error=?err,"Could not save reboot schedule");
+            tracing::warn!(?error, "Immediate reboot failed");
             ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "保存重启计划失败, 请检查 Pug 日志",
+                "立即重启失败, 请检查 Pug 日志",
             )
-            .into_response()
-        }
-    }
+        });
+        let (outcome, detail) = match &result {
+            Ok(()) => (Outcome::Success, "系统已受理重启请求"),
+            Err(err) => (Outcome::Failure, err.1),
+        };
+        session
+            .actor
+            .record(app.db.pool(), System, outcome, "立即重启主机", detail)
+            .await;
+        result
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(StatusCode::NO_CONTENT)
 }

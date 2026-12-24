@@ -117,6 +117,25 @@
 .rates b { font-size: 16px; white-space: nowrap; }
 .rates + .trend { margin-bottom: 15px; }
 
+.traffic { container-type: inline-size; }
+.traffic select { font-size: 13px; }
+.traffic .detail span { white-space: nowrap; }
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.caption > div { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.caption button { flex-shrink: 0; }
+.caption > div span + span { color: var(--brand); }
+
+@container (max-width: 20rem) {
+  .traffic .detail b { display: block; }
+}
+
 .disks {
   display: grid;
   align-content: start;

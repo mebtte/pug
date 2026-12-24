@@ -12,7 +12,8 @@ class DevelopmentTests(unittest.TestCase):
         files = vm.sources()
         for path in (
             "Cargo.lock", "src/main.rs", "src/cli/install/pug.service",
-            "config.example.toml", "migrations/0001_accounts.sql",
+            "config.example.toml", "migrations/0001_accounts.sql", "src/tasks/storage/schema.sql",
+            "src/network/netplan/controller.py", "src/network/netplan/tests.py",
         ):
             self.assertIn(Path(path), files)
         self.assertFalse(any(path.parts[0] in ("build", "web", ".dev", ".git") for path in files))
@@ -33,7 +34,7 @@ class DevelopmentTests(unittest.TestCase):
         self.assertEqual(sync.kwargs["input"], b"src/main.rs")
         command = compile_step.args[0][-1]
         self.assertIn("cargo build --locked", command)
-        self.assertIn("unset GITHUB_ACTIONS PUG_VERSION PUG_UPDATE_PUBLIC_KEY", command)
+        self.assertIn("unset GITHUB_ACTIONS PUG_VERSION && cargo", command)
         self.assertNotIn("sudo", command)
 
     @patch("dev_vm.subprocess.run", side_effect=subprocess.CalledProcessError(1, "rsync"))
@@ -41,6 +42,32 @@ class DevelopmentTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             vm.compile_remote(".cache/pug-dev/src.X12345AB", [Path("src/main.rs")], "release")
         run.assert_called_once()
+
+    def test_local_preview_only_enables_wifi_on_request(self):
+        for task, flags in [("dev-local", []), ("dev-wifi", ["--wifi"])]:
+            server, web = Mock(), Mock()
+            server.poll.return_value = web.poll.return_value = None
+            with self.subTest(task=task), patch("sys.argv", ["dev.py", task]), \
+                    patch("dev.check_vm") as check_vm, patch("dev_vm.workspace") as workspace, \
+                    patch("dev_vm.sources", return_value={"file": 1}), patch("dev.subprocess.run") as build, \
+                    patch("dev.subprocess.Popen", side_effect=[server, web]) as start, \
+                    patch("dev.time.sleep", side_effect=[None, KeyboardInterrupt]), self.assertRaises(KeyboardInterrupt):
+                dev.main()
+            check_vm.assert_not_called()
+            workspace.assert_not_called()
+            self.assertEqual(build.call_args.args[0][:3], ["cargo", "build", "--locked"])
+            self.assertEqual(start.call_args_list[0].args[0], ["target/debug/pug", "preview", *flags])
+            self.assertEqual(start.call_args_list[1].args[0], ["node_modules/.bin/vite"])
+            server.terminate.assert_called_once()
+            web.terminate.assert_called_once()
+
+    def test_preview_start_failure_keeps_web_proxy_closed(self):
+        server = Mock()
+        server.returncode = server.poll.return_value = 1
+        with patch("dev_vm.sources", return_value={"file": 1}), patch("dev.subprocess.run"), \
+             patch("dev.subprocess.Popen", return_value=server) as start, patch("dev.time.sleep"):
+            self.assertEqual(dev.watch(True, preview=["--wifi"]), 1)
+        start.assert_called_once_with(["target/debug/pug", "preview", "--wifi"])
 
     def test_reload_replaces_server_only_after_successful_build(self):
         first = Mock()

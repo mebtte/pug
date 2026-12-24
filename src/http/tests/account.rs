@@ -84,5 +84,25 @@ async fn account_changes_replace_credentials_and_revoke_all_sessions() -> Result
         cookie = login(&app, next_name, next_password).await?;
         (current_name, current_password) = (next_name, next_password);
     }
+    let log = logs::read(&app, &cookie, "?category=auth").await?;
+    assert!(
+        log["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["actor"] == username
+                && row["action"] == "修改用户名"
+                && row["result"] == "success")
+    );
+    assert!(
+        log["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["actor"] == "new-admin" && row["action"] == "修改密码")
+    );
+    for secret in [&password, "password-two", "password-three"] {
+        assert!(!log.to_string().contains(secret));
+    }
     Ok(())
 }

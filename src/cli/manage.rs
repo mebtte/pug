@@ -16,8 +16,9 @@ pub fn systemctl(args: &[&str]) -> Result<()> {
 
 pub fn status() -> Result<()> {
     println!(
-        "Pug {}\nDirectory: {}\nConfig: {}",
+        "Pug {}\nProgram: {}\nData directory: {}\nConfig: {}",
         crate::VERSION,
+        super::BIN,
         super::ROOT,
         super::CONFIG
     );

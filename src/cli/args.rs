@@ -10,7 +10,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Install Pug and start the service
+    /// Install or repair Pug, restoring saved data and schedules from /opt/pug
     Install {
         /// Listening IP address (default 127.0.0.1)
         #[arg(long)]
@@ -28,14 +28,31 @@ pub enum Command {
         #[arg(long)]
         purge: bool,
     },
+    /// Start the local macOS development API
+    #[cfg(debug_assertions)]
+    #[command(hide = true)]
+    Preview {
+        /// Use isolated simulated wireless adapters
+        #[arg(long)]
+        wifi: bool,
+    },
     /// Run in the foreground
     Serve,
     #[command(hide = true)]
-    ScheduledReboot,
+    TaskWorker {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        run_id: i64,
+    },
     /// Start the service
     Start,
     /// Stop the service
     Stop,
+    /// Back up Pug online to an existing directory or a new .tar.gz file
+    Backup {
+        /// Output directory (default: current directory) or archive filename
+        #[arg(default_value = ".")]
+        destination: std::path::PathBuf,
+    },
     /// Validate configuration and restart the service
     Restart,
     /// Show service status
@@ -63,9 +80,12 @@ pub enum Command {
     /// Check GitHub Releases for updates
     #[command(hide = !crate::update::ENABLED)]
     CheckUpdate,
-    /// Install the latest signed release
+    /// Verify and install a newer GitHub release
     #[command(hide = !crate::update::ENABLED)]
-    Update,
+    Update {
+        /// Target version in x.y.z format (default: latest release)
+        version: Option<String>,
+    },
     /// Restore the previous executable
     Rollback,
 }
@@ -79,6 +99,17 @@ pub enum ConfigAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_executable_reports_the_release_version() {
+        // The updater probes a private copy before renaming it to pug.
+        let Err(output) = Cli::try_parse_from(["next", "--version"]) else {
+            panic!("expected version output");
+        };
+        assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(output.to_string(), format!("pug {}\n", crate::VERSION));
+    }
+
     #[test]
     fn options_are_validated() {
         <Cli as clap::CommandFactory>::command().debug_assert();
@@ -87,6 +118,25 @@ mod tests {
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/ops/pug/"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/../"]).is_err());
         assert!(Cli::try_parse_from(["pug", "logs", "-f", "-n", "10"]).is_ok());
+        for args in [
+            vec!["pug", "backup"],
+            vec!["pug", "backup", "/mnt/backups"],
+            vec!["pug", "backup", "/mnt/my backups/pug.tar.gz"],
+        ] {
+            assert!(matches!(
+                Cli::try_parse_from(args).unwrap().command,
+                Command::Backup { .. }
+            ));
+        }
+        assert!(Cli::try_parse_from(["pug", "backup", "one", "two"]).is_err());
         assert!(Cli::try_parse_from(["pug", "config", "check"]).is_ok());
+        assert!(Cli::try_parse_from(["pug", "update"]).is_ok());
+        assert!(matches!(
+            Cli::try_parse_from(["pug", "update", "1.2.3"]).unwrap().command,
+            Command::Update { version: Some(tag) } if tag == "1.2.3"
+        ));
+        assert!(Cli::try_parse_from(["pug", "task-worker", "17"]).is_ok());
+        assert!(Cli::try_parse_from(["pug", "task-worker", "0"]).is_err());
+        assert!(Cli::try_parse_from(["pug", "task-worker", "17", "extra"]).is_err());
     }
 }

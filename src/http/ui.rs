@@ -14,7 +14,7 @@ struct Assets;
 pub async fn asset(State(state): State<App>, uri: Uri) -> Response {
     // Let React Router handle deep links. Missing scripts must remain real 404s.
     let name = match uri.path().trim_matches('/') {
-        "" | "login" | "reboot" | "system" | "settings" => "index.html",
+        "" | "login" | "network" | "tasks" | "logs" | "system" | "settings" => "index.html",
         other => other,
     };
     match Assets::get(name) {

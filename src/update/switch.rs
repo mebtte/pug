@@ -5,11 +5,18 @@ use std::{
     io,
     os::unix::fs::MetadataExt,
     path::Path,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::{process::Command, time::timeout};
+
+pub(super) enum Candidate<'a> {
+    Upgrade(&'a Path),
+    Backup,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Backup {
@@ -28,16 +35,19 @@ fn checksum(path: &Path) -> Result<String> {
 }
 
 pub(super) fn ensure_installed(root: &Path) -> Result<()> {
-    // An old download invoked by accident could select the wrong version or signing key.
+    // Compare versions against the executable that will actually be replaced.
+    let binary = root.join("pug");
     ensure!(
-        std::env::current_exe()?.canonicalize()? == root.join("pug"),
-        "Run the installed /opt/pug/pug executable"
+        std::env::current_exe()?.canonicalize()? == binary.canonicalize()?,
+        "Run the installed {} executable",
+        binary.display()
     );
-    for name in ["cache", "backup"] {
-        let meta = root.join(name).symlink_metadata()?;
+    for path in [root, &root.join("backup")] {
+        let meta = path.symlink_metadata()?;
         ensure!(
             meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0,
-            "Unsafe installation directory: {name}"
+            "Unsafe installation directory: {}",
+            path.display()
         );
     }
     Ok(())
@@ -55,9 +65,28 @@ pub(super) fn previous(backup: &Path) -> Result<String> {
     Ok(record.version)
 }
 
+// Run the staged copy on the installation mount before switching. The
+// download cache may be mounted noexec.
+async fn verify_candidate(path: &Path, target: &str) -> Result<()> {
+    let output = timeout(
+        Duration::from_secs(10),
+        Command::new(path)
+            .arg("--version")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("Candidate version check timed out")??;
+    ensure!(
+        output.status.success() && output.stdout == format!("pug {target}\n").as_bytes(),
+        "Candidate failed the version check for Pug {target}"
+    );
+    Ok(())
+}
+
 pub(super) async fn activate(
     root: &Path,
-    candidate: &Path,
+    candidate: Candidate<'_>,
     current: &str,
     target: &str,
     restart: impl AsyncFn(&str) -> Result<()>,
@@ -73,14 +102,23 @@ pub(super) async fn activate(
         sha256: checksum(&binary)?,
     };
 
-    // Pin both inodes first. During rollback the candidate is itself backup/pug.
-    fs::hard_link(candidate, &next)?;
+    // Stage a private copy on the program filesystem. /var/cache may be on
+    // another mount and the final rename must stay atomic.
+    match candidate {
+        Candidate::Upgrade(path) => {
+            fs::copy(path, &next)?;
+            verify_candidate(&next, target).await?;
+        }
+        Candidate::Backup => {
+            fs::copy(backup.join("pug"), &next)?;
+        }
+    }
+    File::open(&next)?.sync_all()?;
     fs::hard_link(&binary, &old)?;
     fs::write(&metadata, serde_json::to_vec(&record)?)?;
     File::open(&metadata)?.sync_all()?;
     File::open(stage.path())?.sync_all()?;
 
-    // Both paths must be on the same filesystem. Switching never truncates the running binary.
     fs::rename(&next, &binary)?;
     if let Err(failure) = restart(target).await {
         fs::rename(old, binary)?;
@@ -99,81 +137,4 @@ pub(super) async fn activate(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn backup_is_verified_and_can_be_reactivated() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let backup = root.join("backup");
-        fs::create_dir(&backup).unwrap();
-        fs::write(root.join("pug"), "original").unwrap();
-        fs::write(root.join("release"), "new").unwrap();
-        activate(root, &root.join("release"), "1.0.0", "2.0.0", async |_| {
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert_eq!(previous(&backup).unwrap(), "1.0.0");
-        assert_eq!(fs::read(root.join("pug")).unwrap(), b"new");
-
-        activate(
-            root,
-            &backup.join("pug"),
-            "2.0.0",
-            "1.0.0",
-            async |_| Ok(()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(fs::read(root.join("pug")).unwrap(), b"original");
-        assert_eq!(previous(&backup).unwrap(), "2.0.0");
-        fs::write(backup.join("pug"), "damaged").unwrap();
-        assert!(previous(&backup).is_err());
-    }
-
-    #[tokio::test]
-    async fn failed_trial_restarts_previous_binary() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fs::create_dir(root.join("backup")).unwrap();
-        fs::write(root.join("pug"), "0.9.0").unwrap();
-        fs::write(root.join("installed"), "1.0.0").unwrap();
-        activate(
-            root,
-            &root.join("installed"),
-            "0.9.0",
-            "1.0.0",
-            async |_| Ok(()),
-        )
-        .await
-        .unwrap();
-        fs::write(root.join("candidate"), "2.0.0").unwrap();
-        let restarts = std::cell::Cell::new(0);
-        for _attempt in 0..2 {
-            let result = activate(
-                root,
-                &root.join("candidate"),
-                "1.0.0",
-                "2.0.0",
-                async |version| {
-                    restarts.set(restarts.get() + 1);
-                    assert_eq!(fs::read_to_string(root.join("pug"))?, version);
-                    ensure!(version == "1.0.0", "Health check failed");
-                    Ok(())
-                },
-            )
-            .await;
-            assert!(
-                result
-                    .unwrap_err()
-                    .to_string()
-                    .contains("Restored Pug 1.0.0")
-            );
-        }
-        assert_eq!(restarts.get(), 4);
-        assert_eq!(previous(&root.join("backup")).unwrap(), "0.9.0");
-        assert_eq!(fs::read(root.join("backup/pug")).unwrap(), b"0.9.0");
-    }
-}
+mod tests;

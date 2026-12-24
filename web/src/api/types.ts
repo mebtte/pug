@@ -14,7 +14,14 @@ export type Snapshot = {
   memory: Usage & { available: number };
   swap: Usage;
   disks: Array<Usage & { mount: string }>;
-  network: { rx: number; tx: number; rxRate: number; txRate: number };
+  network: {
+    rx: number | null;
+    tx: number | null;
+    rxRate: number;
+    txRate: number;
+    since: number | null;
+    periods: Array<{ days: number; rx: number; tx: number; incomplete: boolean }>;
+  };
 };
 
 export type Preferences = { hostname: string; timezone: string };

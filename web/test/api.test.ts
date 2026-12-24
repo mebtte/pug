@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { ApiError, readSession, request } from '../src/api/client.ts';
+import { ApiError, message, readSession, request } from '../src/api/client.ts';
 
 test('mutations send only same-origin credentials with the CSRF marker', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
@@ -23,7 +23,14 @@ test('only an unauthenticated session returns null', async (t) => {
 });
 
 test('update errors retain server details', async (t) => {
-  const reason = '当前仓库还没有公开的正式版本';
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: reason }, { status: 404 }));
-  await assert.rejects(request('update'), { message: reason });
+  const failures = [
+    [404, '当前仓库还没有公开的正式版本'],
+    [502, '检查更新失败, 请检查网络或代理设置'],
+  ] as const;
+  const fetch = t.mock.method(globalThis, 'fetch');
+  for (const [status, error] of failures) {
+    fetch.mock.mockImplementationOnce(async () => Response.json({ error }, { status }));
+    await assert.rejects(request('update'), (err) =>
+      err instanceof ApiError && err.status === status && message(err) === error);
+  }
 });

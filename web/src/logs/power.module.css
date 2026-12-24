@@ -1,0 +1,56 @@
+.start {
+  display: flex;
+  align-items: center;
+  gap: 4px 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.muted { color: var(--muted); overflow-wrap: anywhere; }
+.empty { padding: 24px 0; text-align: center; color: var(--muted); }
+
+.current {
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green);
+  background: #e3f4ed;
+  border-radius: 12px;
+}
+
+.list { max-height: max(380px, 100dvh - 274px); overflow: auto; }
+.list table { width: 100%; border-spacing: 0; text-align: left; }
+.list th, .list td { padding: 12px; }
+
+.list th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.list th:first-child { border-radius: 10px 0 0 10px; }
+.list th:last-child { border-radius: 0 10px 10px 0; }
+.list th:last-child, .list td:last-child { text-align: right; }
+.list tr + tr td { border-top: 1px solid var(--line); }
+.list tr:last-child td { padding-bottom: 0; }
+
+@container (max-width: 39rem) {
+  .list { max-height: none; font-size: 13px; }
+  .list thead { display: none; }
+  .list table, .list tbody { display: block; }
+  .list tr { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 14px 0; }
+  .list tr:last-child { padding-bottom: 0; }
+  .list td {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: right;
+    padding: 0;
+  }
+  .list td::before { content: attr(data-label); color: var(--muted); flex: none; }
+  .list tr + tr td { border-top: 0; }
+  .start { justify-content: flex-end; }
+}

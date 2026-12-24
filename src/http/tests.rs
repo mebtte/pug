@@ -1,4 +1,9 @@
 mod account;
+mod backup;
+mod logs;
+mod network;
+mod reboot;
+mod tasks;
 
 use super::*;
 use anyhow::Result;
@@ -31,11 +36,15 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
     let app = router(&Config::default(), db.clone())?;
     for path in [
         "/api/session",
+        "/api/logs",
         "/api/system",
         "/api/status",
         "/api/update",
-        "/api/reboot",
         "/api/reboot/history",
+        "/api/tasks",
+        "/api/tasks/1",
+        "/api/tasks/runs",
+        "/api/tasks/runs/1",
     ] {
         assert_eq!(
             call(&app, path, "GET", Value::Null, "").await.status(),
@@ -95,9 +104,38 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
 }
 
 #[tokio::test]
-async fn api_requests_renew_live_sessions_while_background_checks_preserve_expiry() -> Result<()> {
-    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+async fn restore_daily_traffic_requires_a_live_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Accounts::open(&dir.path().join("pug.db"), true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password).await?.unwrap();
+    let cookie = format!("pug_session={token}");
+    let app = router(&Config::default(), db.clone())?;
+    let path = "/api/status/traffic";
+    assert_eq!(
+        call(&app, path, "GET", Value::Null, "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = call(&app, path, "GET", Value::Null, &cookie).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = axum::body::to_bytes(response.into_body(), 16 * 1024).await?;
+    let chart: Value = serde_json::from_slice(&body)?;
+    chart["today"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::civil::Date>()?;
+    assert!(chart["daily"].as_array().unwrap().len() <= 90);
+    db.logout(&token).await?;
+    assert_eq!(
+        call(&app, path, "GET", Value::Null, &cookie).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    Ok(())
+}
 
+#[tokio::test]
+async fn api_requests_renew_live_sessions_while_background_checks_preserve_expiry() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("test.db");
     let db = Accounts::open(&path, true).await?;
@@ -109,21 +147,30 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
         "{}={token}",
         session::cookie_name(cfg.http.base_path.as_str())
     );
-    let app = router(&cfg, db)?;
+    let app = router(&cfg, db.clone())?;
 
     // Move the deadline close to expiry without waiting for a real timeout.
-    let mut conn =
-        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path)).await?;
-    let start: i64 =
-        sqlx::query_scalar("UPDATE session SET expires = unixepoch() + 60 RETURNING unixepoch()")
-            .fetch_one(&mut conn)
-            .await?;
-    for path in ["/ops/pug/api/session", "/ops/pug/api/status"] {
+    let start: i64 = sqlx::query_scalar(
+        "UPDATE sessions.session SET expires = unixepoch() + 60 RETURNING unixepoch()",
+    )
+    .fetch_one(db.pool())
+    .await?;
+    for path in [
+        "/ops/pug/api/session",
+        "/ops/pug/api/logs",
+        "/ops/pug/api/status",
+        "/ops/pug/api/status/traffic",
+        "/ops/pug/api/network",
+        "/ops/pug/api/network/wifi",
+        "/ops/pug/api/network/history",
+        "/ops/pug/api/tasks",
+        "/ops/pug/api/tasks/runs",
+    ] {
         let response = call(&app, path, "GET", Value::Null, &cookie).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
-    let expires: i64 = sqlx::query_scalar("SELECT expires FROM session")
-        .fetch_one(&mut conn)
+    let expires: i64 = sqlx::query_scalar("SELECT expires FROM sessions.session")
+        .fetch_one(db.pool())
         .await?;
     assert_eq!(expires, start + 60);
 
@@ -132,16 +179,19 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
     let path = "/ops/pug/api/system";
     let response = call(&app, path, "PUT", body.clone(), &cookie).await;
     assert_eq!(response.status(), StatusCode::PRECONDITION_REQUIRED);
-    let (expires, now): (i64, i64) = sqlx::query_as("SELECT expires, unixepoch() FROM session")
-        .fetch_one(&mut conn)
-        .await?;
+    let (expires, now): (i64, i64) =
+        sqlx::query_as("SELECT expires, unixepoch() FROM sessions.session")
+            .fetch_one(db.pool())
+            .await?;
     assert!((start..=now).contains(&(expires - crate::auth::SESSION_SECONDS)));
 
-    sqlx::query("UPDATE session SET expires = unixepoch()")
-        .execute(&mut conn)
+    sqlx::query("UPDATE sessions.session SET expires = unixepoch()")
+        .execute(db.pool())
         .await?;
+    assert!(db.session(&token).await?.is_none());
     let expired = call(&app, path, "PUT", body, &cookie).await;
     assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    assert!(db.session(&token).await?.is_none());
     Ok(())
 }
 
@@ -151,12 +201,20 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
     let app = router(&Config::default(), db)?;
-    for path in ["/", "/login", "/reboot", "/settings", "/system"] {
+    for path in [
+        "/",
+        "/login",
+        "/logs",
+        "/network",
+        "/tasks",
+        "/settings",
+        "/system",
+    ] {
         let response = call(&app, path, "GET", Value::Null, "").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-type"], "text/html");
     }
-    for path in ["/api/invalid", "/assets/not-present.js"] {
+    for path in ["/missing-page", "/api/invalid", "/assets/not-present.js"] {
         assert_eq!(
             call(&app, path, "GET", Value::Null, "").await.status(),
             StatusCode::NOT_FOUND
@@ -190,7 +248,7 @@ async fn clients_have_independent_sessions_and_shared_revocation() -> Result<()>
         StatusCode::OK
     );
 
-    // An older client must never overwrite current values without a precondition.
+    // Require the current revision before overwriting system settings.
     let body = json!({"hostname":"local","timezone":"UTC"});
     assert_eq!(
         call(&app, "/api/system", "PUT", body, &second)
@@ -247,9 +305,11 @@ async fn subpath_scopes_the_panel_api_and_session() -> Result<()> {
     {
         for path in [
             "/ops/pug/",
-            "/ops/pug/reboot",
+            "/ops/pug/tasks",
+            "/ops/pug/network",
             "/ops/pug/settings",
             "/ops/pug/login",
+            "/ops/pug/logs",
             "/ops/pug/system",
         ] {
             let response = call(&app, path, "GET", Value::Null, "").await;

@@ -1,0 +1,47 @@
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.suffix {
+  width: 100%;
+  border-inline-start: 1px solid var(--line);
+  color: var(--mantine-color-gray-7);
+  font-size: 14px;
+  text-align: center;
+  user-select: none;
+}
+
+.path {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  max-height: 6em;
+  overflow: auto;
+  font-size: 14px;
+}
+.path, .row span { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.list { height: min(40dvh, 320px); overflow: auto; }
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.row svg:first-child { color: var(--brand); }
+.row svg:last-child { color: var(--muted); }
+.row:hover { background: var(--brand-tint); }
+.row:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }

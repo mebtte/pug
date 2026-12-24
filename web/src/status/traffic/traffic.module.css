@@ -1,0 +1,148 @@
+.body {
+  container-type: inline-size;
+  --download: #268971;
+  --upload: #d47739;
+  --total: #476197;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  padding-bottom: 22px;
+}
+
+.selection, .picker, .legend, .legend dt {
+  display: flex;
+  align-items: center;
+}
+
+.selection {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ranges { background: var(--surface); }
+.label { font-size: 13px; padding: 6px 14px; }
+.label[data-active] { color: var(--brand); font-weight: 650; }
+
+.chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 194px 18px;
+  gap: 11px 10px;
+  margin: 30px 8px 20px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scale {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  line-height: 0;
+  white-space: nowrap;
+}
+
+.plot {
+  display: flex;
+  position: relative;
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 25%;
+  box-shadow: 0 1px var(--line);
+}
+.plot:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; }
+
+.column {
+  display: flex;
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.column[data-selected="true"]::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  width: min(100%, 80px);
+  background: #4861930d;
+  border-radius: 6px 6px 0 0;
+}
+
+.stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(62%, 46px);
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.stack span:first-child { background: var(--upload); }
+.stack span:last-child { background: var(--download); }
+.line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; color: var(--total); }
+.point {
+  position: absolute;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  transform: translateY(50%);
+  border-radius: 50%;
+  background: var(--total);
+  border: 1.5px solid white;
+}
+
+.plot[data-dense="true"] .point { width: 4px; height: 4px; border: none; }
+.plot .column[data-selected="true"] .point {
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  box-shadow: 0 0 0 2px var(--total);
+}
+
+.gap {
+  width: min(62%, 46px);
+  height: 10px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(135deg, #eeeae6 0 3px, #b6aea5 3px 4px);
+}
+.column[data-selected="true"] .gap { outline: 2px solid var(--total); }
+
+.dates { position: relative; grid-column: 2; white-space: nowrap; }
+.dates span { position: absolute; transform: translateX(-50%); }
+.dates:last-child { display: none; }
+.empty { margin: 72px auto; text-align: center; color: var(--muted); }
+.zero { position: absolute; top: 45%; left: 50%; transform: translateX(-50%); background: white; padding: 2px 7px; }
+
+.selection { border-top: 1px solid var(--line); padding-top: 16px; }
+.picker { font-size: 14px; font-weight: 600; gap: 6px; white-space: nowrap; }
+.picker > span { font-size: 12px; color: var(--brand); font-weight: 500; }
+.legend { gap: 32px; }
+.legend dt { gap: 4px; font-size: 13px; color: var(--muted); }
+.legend dt svg { border-radius: 4px; color: white; padding: 1px; stroke-width: 2.75; }
+.legend div:first-child svg { background: var(--download); }
+.legend div:nth-child(2) svg { background: var(--upload); }
+.legend dt i { height: 2px; width: 16px; background: var(--total); }
+.legend dd { margin-top: 3px; font-size: 16px; font-weight: 650; }
+
+@container (max-width: 39rem) {
+  .selection { gap: 8px; }
+  .ranges, .legend { width: 100%; }
+  .legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .legend div { display: flex; flex-direction: column; }
+  .legend div:nth-child(2) { align-items: center; }
+  .legend div:last-child { align-items: end; }
+}
+@container (max-width: 28rem) {
+  .chart { grid-template-rows: 148px 16px; font-size: 11px; column-gap: 6px; margin-block: 23px 14px; }
+  .label { font-size: 12px; padding: 7px 1px; }
+  .dates { display: none; }
+  .dates:last-child { display: block; }
+  .selection { padding-top: 10px; }
+  .legend dd { font-size: 14px; }
+  .picker { gap: 2px; font-size: 13px; }
+  .plot[data-dense="true"] .point { width: 2px; height: 2px; }
+  .plot[data-dense="true"] .line path { stroke-width: 1.5; }
+}

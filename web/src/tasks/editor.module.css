@@ -1,0 +1,44 @@
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.script, .plans, .body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.plans { display: flex; flex-direction: column; container-type: inline-size; }
+@container tasks (width > 46rem) {
+  .plans:has(> :nth-child(4):last-child) { align-self: stretch; }
+}
+.script { container-type: inline-size; }
+.editor :is(h2, .status, .actions) { display: flex; align-items: center; gap: 8px; }
+.editor h2 svg { color: var(--brand); }
+.status { font-size: 13px; color: var(--muted); gap: 5px; }
+.status[data-saved=true] { color: var(--green); }
+.label { font-weight: 550; }
+.shell select { background: var(--surface); font-size: 13px; font-family: ui-monospace, Menlo, monospace; }
+
+.options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.actions { flex-wrap: wrap; padding-top: 18px; border-top: 1px solid var(--line); }
+
+@container (max-width: 23rem) {
+  .actions button { padding-inline: 10px; }
+}
+
+@container tasks (max-width: 46rem) {
+  .editor { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+  .script { display: contents; container-type: normal; }
+  .plans { display: grid; }
+  .body, .actions { border: 1px solid var(--line); background: white; border-radius: 16px; padding: 19px; }
+  .actions { order: 1; padding-block: 14px; }
+  .actions button { padding-inline: 9px; }
+}

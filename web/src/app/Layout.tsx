@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ActionIcon, Drawer, Tooltip } from '@mantine/core';
 import { useLocalStorage, useMediaQuery } from '@mantine/hooks';
@@ -9,12 +9,14 @@ import { Failure } from '../shared/Feedback';
 import { Brand } from '../shared/Brand';
 import { basePath } from '../shared/path';
 import { pages, sidebarPreference } from './sidebar';
+import { intercept, SidebarNavigation, type NavigationGuard } from './navigation';
 import styles from './app.module.css';
 
 const tooltipEvents = { hover: true, focus: true, touch: false };
 
 export function Layout({ username, children }: { username: string; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
+  const guard: NavigationGuard = useRef(null);
   const mobile = useMediaQuery('(max-width: 48em)');
   const [collapsed, setCollapsed] = useLocalStorage<boolean>(sidebarPreference(basePath()));
   const toggleLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
@@ -41,7 +43,10 @@ export function Layout({ username, children }: { username: string; children: Rea
       <nav aria-label="主导航" className={styles.nav}>
         {pages.map(({ to, label, icon: Icon }) => (
           <Tooltip key={to} label={label} disabled={!compact} events={tooltipEvents} position="right" offset={13}>
-            <NavLink to={to} aria-label={label} onClick={() => setOpened(false)}>
+            <NavLink to={to} aria-label={label} onClick={event => {
+              intercept(guard, to, event);
+              setOpened(false);
+            }}>
               <Icon size={19} strokeWidth={1.9} />{!compact && label}
             </NavLink>
           </Tooltip>
@@ -92,7 +97,7 @@ export function Layout({ username, children }: { username: string; children: Rea
       )}
       <main className={styles.main}>
         {collapsed && !opened && logout.error && <Failure error={logout.error} />}
-        {children}
+        <SidebarNavigation value={guard}>{children}</SidebarNavigation>
       </main>
     </div>
   );

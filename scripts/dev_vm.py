@@ -15,8 +15,9 @@ def sources(release=False):
     # An allowlist keeps local credentials, databases and build caches on the Mac.
     files = [Path(name) for name in (
         "Cargo.toml", "Cargo.lock", "build.rs", "config.example.toml", "src/cli/install/pug.service",
+        "src/tasks/storage/schema.sql",
     )]
-    for root, glob in (("src", "*.rs"), ("tests", "*.rs"), ("migrations", "*.sql")):
+    for root, glob in (("src", "*.rs"), ("tests", "*.rs"), ("migrations", "*.sql"), ("src/network/netplan", "*.py")):
         files.extend(Path(root).rglob(glob))
     if release:
         files.extend(Path("web/dist").rglob("*"))
@@ -54,7 +55,7 @@ def compile_remote(directory, files, task):
     # Both debug and optimized VM builds use the local development channel.
     command = (
         f'cd {directory} && export PATH="$HOME/.cargo/bin:$PATH" '
-        f'CARGO_TARGET_DIR="$HOME/{TARGET}" && unset GITHUB_ACTIONS PUG_VERSION PUG_UPDATE_PUBLIC_KEY && cargo {cargo}'
+        f'CARGO_TARGET_DIR="$HOME/{TARGET}" && unset GITHUB_ACTIONS PUG_VERSION && cargo {cargo}'
     )
     subprocess.run(ssh(command, "-n"), check=True)
 

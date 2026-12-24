@@ -1,33 +1,35 @@
 # 发布 Pug
 
-上游仓库为 `mebtte/pug`. 新建格式为 `x.y.z` 的 Git tag 时, [Release 工作流](../.github/workflows/release.yml) 从标签注入 `PUG_VERSION`, 在对应架构的 Ubuntu runner 上执行测试并编译. 本地构建默认使用 Cargo.toml 中的版本号.
+在上游仓库 `mebtte/pug` 新建 `x.y.z` 格式的 Git 标签时, [Release 工作流](../.github/workflows/release.yml) 会将标签名写入 `PUG_VERSION`, 在对应架构的 Ubuntu runner 上执行测试并编译. 只有该工作流构建的优化版启用在线更新. 本地构建默认使用 `Cargo.toml` 中的版本号.
 
 ## 首次配置
 
-在受信任的密钥管理环境中生成一对 Ed25519 密钥. 以下示例使用 OpenSSL 3, 在项目目录外的空目录执行.
+在[上游仓库设置](https://github.com/mebtte/pug/settings)的 Releases 区域勾选 `Enable release immutability`, 启用 [Immutable Releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). 此后每次发布时, GitHub 都会锁定该版本的标签和附件. 修复已发布的版本时, 使用新的版本号和标签.
 
-```sh
-umask 077
-openssl genpkey -algorithm ED25519 -out pug-release.pem
-openssl pkey -in pug-release.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'
-```
-
-在 GitHub 仓库的 Settings → Secrets and variables → Actions 中配置两个值.
-
-| 类型 | 名称 | 内容 |
-| --- | --- | --- |
-| Variable | `PUG_UPDATE_PUBLIC_KEY` | 上述命令输出的 64 个小写十六进制字符 |
-| Secret | `PUG_UPDATE_PRIVATE_KEY` | 私钥 PEM 全文, 包括首尾两行 |
-
-用仓库规则保护发布标签的创建权限. 私钥仅传给 Ubuntu 发布任务的签名步骤. 在线更新功能仅在上游仓库对应标签的 GitHub Actions 优化构建中启用. 该构建会校验公钥格式并嵌入公钥. 本地编译的调试版和优化版均停用在线更新.
+在线更新信任 GitHub 提供的附件和摘要. 用仓库规则限制发布标签的创建权限, 并仅向受信任的维护者和发布工作流授予发布权限.
 
 ## 发布和验证
 
-以 `0.1.0` 为例, tag 必须指向包含完整源代码和锁文件的提交. 发布前检查新的数据库迁移与上一版的兼容性. 构建成功后会生成以下四个 Release 附件.
+发布前按当前配置和数据格式完成[恢复演练](restore.md#恢复演练). 在包含完整源代码和锁文件的提交上创建标签, 例如 `0.1.0`. 版本号采用 `x.y.z` 格式, 每段为无前导零的十进制整数.
+
+工作流通过 [GitHub Actions 队列](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)依次处理发布. 两个架构均通过测试并构建成功后, 工作流核对程序版本和附件大小, 用[发布命令](https://cli.github.com/manual/gh_release_create)自动生成更新说明, 将以下两个可执行文件上传到 Release 草稿后发布.
 
 - `pug-linux-amd64`
 - `pug-linux-arm64`
-- `manifest.json`, 包含版本号, 文件名, 长度和 SHA256
-- `manifest.json.sig`, 清单原始字节的 Ed25519 签名
 
-管理员在已安装的服务器上运行 `sudo pug update` 并确认. Pug 校验清单签名, 版本, 架构, 长度和哈希, 然后原子替换本地文件. CLI 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序. 更新过程中请保持终端连接. 程序切换影响 `/opt/pug/pug`, 账号, 配置和数据库保留.
+在 [Releases 页面](https://github.com/mebtte/pug/releases)确认新版本带有 `Immutable` 标记和上述两个附件.
+
+## 在线更新
+
+升级前请[备份整个 /opt/pug](restore.md#在源机备份). 在设置页检查更新或运行 `sudo pug check-update` 时, Pug 从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新正式版, 按三段数字与本机版本比较.
+
+使用 `sudo pug update` 升级到最新正式版, 或使用 `sudo pug update <版本号>` 指定高于本机版本的正式版.
+
+执行升级时请确认目标版本并保持终端连接. Pug 按本机架构选择附件, 下载时校验两个字段.
+
+- `size` 与下载文件的字节数一致.
+- `digest` 以 `sha256:` 开头, 后面的 64 位十六进制摘要与本地计算的 SHA256 一致.
+
+两项校验都通过后, Pug 将候选程序从 `/var/cache/pug` 复制到程序所在的文件系统. CLI 执行候选程序的 `--version`, 确认版本号与目标版本一致后, 原子替换 `/usr/local/lib/pug/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
+
+健康检查通过后, 上一版程序和校验信息保存在 `/usr/local/lib/pug/backup`, 供 `sudo pug rollback` 使用. 账号, 配置和数据库独立保存在 `/opt/pug`. 迁移到新主机时, 按[备份和恢复](restore.md)中的步骤执行 `install`.

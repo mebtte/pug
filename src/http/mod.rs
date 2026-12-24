@@ -1,11 +1,17 @@
 mod account;
+mod logs;
+mod network;
+#[cfg(debug_assertions)]
+pub(crate) mod preview;
 mod reboot;
 mod security;
 mod session;
 mod settings;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod updates;
 
 use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -33,6 +39,9 @@ use session::Session;
 
 struct Services {
     db: Accounts,
+    network: crate::network::Network,
+    monitor: system::Monitor,
+    tasks: crate::tasks::Tasks,
     base_path: BasePath,
     cookie_name: String,
     trusted: Vec<ipnet::IpNet>,
@@ -61,8 +70,31 @@ impl IntoResponse for ApiError {
 }
 
 fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
+    router_with_reboot(config, db, crate::reboot::request::now)
+}
+
+fn router_with_reboot(
+    config: &Config,
+    db: Accounts,
+    reboot_now: crate::reboot::request::Handler,
+) -> anyhow::Result<Router> {
+    let network = crate::network::Network::new(db.pool());
+    router_with_network(config, db, reboot_now, network)
+}
+
+fn router_with_network(
+    config: &Config,
+    db: Accounts,
+    reboot_now: crate::reboot::request::Handler,
+    network: crate::network::Network,
+) -> anyhow::Result<Router> {
     let base = &config.http.base_path;
+    let mut tasks = crate::tasks::Tasks::new(db.pool(), &config.tasks);
+    tasks.reboot = reboot_now;
     let state = Arc::new(Services {
+        tasks,
+        network,
+        monitor: system::Monitor::new(db.pool()),
         db,
         base_path: base.clone(),
         cookie_name: session::cookie_name(base.as_str()),
@@ -70,19 +102,30 @@ fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
         limit: Default::default(),
         client: config.proxy.client()?,
     });
+    if !cfg!(test) {
+        crate::audit::start(state.db.pool());
+        state.network.clone().start();
+    }
     let api = Router::new()
         .route("/session", get(session::current))
+        .route("/logs", get(logs::list))
         .route("/login", post(session::login))
         .route("/logout", post(session::logout))
         .route("/account", put(account::save))
         .route("/status", get(status))
-        .route("/reboot", get(reboot::get).put(reboot::save))
+        .route("/status/traffic", get(traffic))
+        .route("/network", get(network::overview))
+        .route("/network/wifi", get(network::devices).post(network::change))
+        .route("/network/wifi/scan", post(network::scan))
+        .route("/network/history", get(network::history))
+        .route("/reboot/now", post(reboot::now))
         .route("/reboot/history", get(reboot::history))
         .route("/system", get(settings::get).put(settings::save))
         .route("/version", get(version))
-        .route("/update", get(check_update))
+        .route("/update", get(updates::check))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "接口不存在") })
-        .layer(DefaultBodyLimit::max(8192));
+        .layer(DefaultBodyLimit::max(8192))
+        .merge(tasks::routes());
     let panel = Router::new()
         .nest("/api", api)
         .fallback(get(ui::asset))
@@ -112,10 +155,23 @@ async fn add_slash(uri: Uri) -> Redirect {
 
 pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.http.addr()).await?;
+    let app = router(&config, db.clone())?;
+    crate::tasks::Tasks::new(db.pool(), &config.tasks)
+        .start()
+        .await;
+    crate::audit::Actor::local("系统")
+        .record(
+            db.pool(),
+            crate::audit::Category::System,
+            crate::audit::Outcome::Info,
+            "启动 Pug 服务",
+            &format!("版本 {VERSION}"),
+        )
+        .await;
     tracing::info!(version=VERSION, address=%listener.local_addr()?, base_path=config.http.base_path.as_str(), "Starting Pug");
     axum::serve(
         listener,
-        router(&config, db)?.into_make_service_with_connect_info::<SocketAddr>(),
+        app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await?;
     Ok(())
@@ -125,31 +181,15 @@ async fn version() -> Json<Value> {
     Json(json!({"version":VERSION, "updatesEnabled":update::ENABLED}))
 }
 
-async fn check_update(
+async fn traffic(
     _: Session,
     State(state): State<App>,
-) -> Result<Json<update::Update>, ApiError> {
-    if !update::ENABLED {
-        return Err(ApiError(StatusCode::FORBIDDEN, "开发版已停用在线更新"));
-    }
-    update::check(&state.client)
-        .await
-        .map(Json)
-        .map_err(|error| {
-            tracing::warn!(%error,"Update check failed");
-            if error.is::<update::NoRelease>() {
-                ApiError(StatusCode::NOT_FOUND, "当前仓库还没有公开的正式版本")
-            } else {
-                ApiError(
-                    StatusCode::BAD_GATEWAY,
-                    "检查更新失败, 请检查网络或代理设置",
-                )
-            }
-        })
+) -> Result<Json<system::DailyTraffic>, ApiError> {
+    Ok(Json(system::DailyTraffic::read(state.db.pool()).await?))
 }
 
 async fn status(session: Session, State(state): State<App>) -> Response {
-    let mut rx = system::subscribe();
+    let mut rx = state.monitor.subscribe();
     let stream = async_stream::stream! {
         loop {
             // Recheck long-lived streams after logouts and credential changes.

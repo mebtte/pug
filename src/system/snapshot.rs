@@ -1,10 +1,8 @@
-use std::time::Instant;
-
 use anyhow::Result;
 use serde::Serialize;
-use sysinfo::{Disks, Networks, System};
+use sysinfo::{Disks, System};
 
-use super::{settings, unix_time};
+use super::{settings, traffic, unix_time};
 
 #[derive(Serialize)]
 pub struct Snapshot {
@@ -19,7 +17,7 @@ pub struct Snapshot {
     memory: Memory,
     swap: Swap,
     disks: Vec<Disk>,
-    network: Network,
+    network: traffic::Network,
 }
 
 #[derive(Serialize)]
@@ -50,31 +48,20 @@ struct Disk {
     used: u64,
 }
 
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Network {
-    rx: u64,
-    tx: u64,
-    rx_rate: u64,
-    tx_rate: u64,
-}
-
 pub(super) struct Sampler {
     system: System,
     disks: Disks,
-    networks: Networks,
-    last_read: Instant,
+    traffic: traffic::Sampler,
 }
 
 impl Sampler {
-    pub fn new() -> Result<Self> {
+    pub fn new(recorder: traffic::Recorder) -> Result<Self> {
         let mut system = System::new()?;
         system.refresh_cpu_usage();
         Ok(Self {
             system,
             disks: Disks::new()?,
-            networks: Networks::new_with_refreshed_list()?,
-            last_read: Instant::now(),
+            traffic: traffic::Sampler::new(recorder),
         })
     }
 
@@ -82,10 +69,11 @@ impl Sampler {
         // Refresh just the counters displayed in Pug, skipping process enumeration.
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
-        let network = self.network();
         let disks = self.disks();
         let system = &self.system;
         let (hostname, timezone) = settings::identity();
+        let time = unix_time();
+        let network = self.traffic.sample(time, &timezone);
         let model = system
             .cpus()
             .first()
@@ -103,7 +91,7 @@ impl Sampler {
             kernel: System::kernel_version().unwrap_or_default(),
             arch: System::cpu_arch(),
             uptime: System::uptime().unwrap_or_default(),
-            time: unix_time(),
+            time,
             timezone,
             cpu: Cpu {
                 model,
@@ -139,27 +127,5 @@ impl Sampler {
             .collect();
         disks.sort_by(|left, right| left.mount.cmp(&right.mount));
         disks
-    }
-
-    fn network(&mut self) -> Network {
-        self.networks.refresh(true);
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.last_read).as_secs_f64();
-        self.last_read = now;
-        let mut data = Network::default();
-        let (mut rx, mut tx) = (0, 0);
-        for (name, interface) in &self.networks {
-            if matches!(name.to_str(), Some("lo" | "lo0")) {
-                continue;
-            }
-            data.rx += interface.total_received();
-            data.tx += interface.total_transmitted();
-            // Per-interface deltas avoid spikes when an interface disappears.
-            rx += interface.received();
-            tx += interface.transmitted();
-        }
-        data.rx_rate = (rx as f64 / elapsed).round() as u64;
-        data.tx_rate = (tx as f64 / elapsed).round() as u64;
-        data
     }
 }

@@ -42,7 +42,7 @@ test('Vite prefixes its development entrypoint and preserves the API prefix for 
   });
   try {
     const source = await readFile('index.html', 'utf8');
-    const html = await vite.transformIndexHtml('/index.html', source, '/admin/pug/reboot');
+    const html = await vite.transformIndexHtml('/index.html', source, '/admin/pug/tasks');
     assert.ok(html.includes('<base href="/admin/pug/" />'));
     assert.ok(html.includes('src="/admin/pug/src/main.tsx"'));
     assert.ok(html.includes('href="/admin/pug/pug.svg"'));

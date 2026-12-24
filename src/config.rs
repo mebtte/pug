@@ -20,7 +20,14 @@ pub const TEMPLATE: &str = include_str!("../config.example.toml");
 pub struct Config {
     pub http: Http,
     pub proxy: Proxies,
+    pub tasks: Tasks,
     pub log: Log,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tasks {
+    pub users: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

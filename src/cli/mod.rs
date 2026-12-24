@@ -1,4 +1,5 @@
 mod args;
+mod audit;
 mod install;
 pub(crate) mod lock;
 mod manage;
@@ -12,6 +13,10 @@ use clap::{CommandFactory, Parser};
 
 use crate::{auth::Accounts, config::Config, http, update};
 
+pub(crate) use install::{check_root, private_dir};
+pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
+pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
+pub(crate) const CACHE: &str = "/var/cache/pug";
 pub(crate) const ROOT: &str = "/opt/pug";
 const CONFIG: &str = "/opt/pug/config.toml";
 const DATABASE: &str = "/opt/pug/data/pug.db";
@@ -39,26 +44,60 @@ pub async fn run() -> Result<()> {
         return Ok(());
     }
     let command = Cli::parse().command;
-    if matches!(command, Command::CheckUpdate | Command::Update) {
+    if matches!(command, Command::CheckUpdate | Command::Update { .. }) {
         update::require_enabled()?;
     }
-    if !matches!(command, Command::Logs { .. } | Command::Status) {
-        require_root()?;
+    match command {
+        Command::Logs { .. } | Command::Status => {}
+        #[cfg(debug_assertions)]
+        Command::Preview { .. } => {}
+        _ => require_root()?,
     }
+    // Hold the same maintenance lock until the event has been written. A
+    // concurrent purge or reinstall must not replace the host's history.
+    let _maintenance = match command {
+        Command::Install { .. }
+        | Command::Uninstall { .. }
+        | Command::Start
+        | Command::Restart
+        | Command::Stop
+        | Command::Backup { .. }
+        | Command::Username
+        | Command::ResetUsername
+        | Command::ResetPassword
+        | Command::Update { .. }
+        | Command::Rollback => Some(lock::maintenance()?),
+        _ => None,
+    };
+    let result = execute(&command).await;
+    audit::record(&command, &result).await;
+    result.map(drop)
+}
+
+// A completed update or rollback returns the newly active version.
+async fn execute(command: &Command) -> Result<Option<String>> {
     match command {
         Command::Install {
             host,
             port,
             base_path,
-        } => install::install(host, port, base_path).await?,
-        Command::Logs { lines, follow } => manage::logs(lines, follow)?,
+        } => install::install(*host, *port, base_path.clone()).await?,
+        Command::Logs { lines, follow } => manage::logs(*lines, *follow)?,
         Command::Status => manage::status()?,
-        Command::Uninstall { purge } => {
-            let _lock = lock::maintenance()?;
-            install::check_root(Path::new(ROOT))?;
-            install::uninstall(purge)?;
+        Command::Backup { destination } => {
+            let archive = crate::backup::command(destination).await?;
+            println!("{}", archive.display());
         }
-        Command::ScheduledReboot => crate::reboot::run_due()?,
+        Command::Uninstall { purge } => {
+            install::check_root(Path::new(ROOT))?;
+            install::uninstall(*purge).await?;
+        }
+        Command::TaskWorker { run_id } => {
+            let history = install::local::worker_history()?;
+            crate::tasks::run_worker(&history, *run_id).await?;
+        }
+        #[cfg(debug_assertions)]
+        Command::Preview { wifi } => http::preview::run(*wifi).await?,
         Command::Serve => {
             let _service = lock::service()?;
             install::check_root(Path::new(ROOT))?;
@@ -68,15 +107,18 @@ pub async fn run() -> Result<()> {
                 .with_ansi(false)
                 .init();
             ensure!(Path::new(DATABASE).is_file(), "Run pug install first");
-            let db = Accounts::open(Path::new(DATABASE), true).await?;
+            let (history, sessions) = install::local::prepare()?;
+            let db = Accounts::with_local(Path::new(DATABASE), &history, &sessions).await?;
             db.username().await?;
             http::serve(cfg, db).await?;
         }
         Command::Start | Command::Restart | Command::Stop => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
             if matches!(command, Command::Stop) {
                 manage::systemctl(&["stop", "pug.service"])?;
+                // Hold both locks until SQLite finishes the portable snapshot.
+                let _service = lock::service()?;
+                Accounts::prepare_backup(Path::new(DATABASE)).await?;
             } else {
                 let cfg = config()?;
                 cfg.proxy.client()?;
@@ -99,9 +141,13 @@ pub async fn run() -> Result<()> {
             }
         }
         Command::Username | Command::ResetUsername | Command::ResetPassword => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
-            let db = Accounts::open(Path::new(DATABASE), false).await?;
+            let db = if matches!(command, Command::Username) {
+                Accounts::portable(Path::new(DATABASE), false).await?
+            } else {
+                let (_, sessions) = install::local::prepare()?;
+                Accounts::for_reset(Path::new(DATABASE), &sessions).await?
+            };
             match command {
                 Command::Username => println!("{}", db.username().await?),
                 Command::ResetUsername => prompt::reset_username(&db).await?,
@@ -123,16 +169,15 @@ pub async fn run() -> Result<()> {
                 notes
             );
         }
-        Command::Update | Command::Rollback => {
-            let _lock = lock::maintenance()?;
+        Command::Update { .. } | Command::Rollback => {
             install::check_root(Path::new(ROOT))?;
             let cfg = config()?;
-            if matches!(command, Command::Update) {
-                update::install(&cfg.proxy.client()?, &cfg.http).await?;
+            return if let Command::Update { version } = command {
+                update::install(&cfg.proxy.client()?, &cfg.http, version.as_deref()).await
             } else {
-                update::rollback(&cfg.http).await?;
-            }
+                update::rollback(&cfg.http).await
+            };
         }
     }
-    Ok(())
+    Ok(None)
 }
