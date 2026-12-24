@@ -76,6 +76,12 @@ impl Accounts {
 
     pub async fn close(&self) {
         self.0.close().await;
+        // SQLx 0.8.6 can queue a returning connection while close waits for
+        // the last permit. Drain those connections once all permits are back
+        // so SQLite can release the WAL before backup.
+        if self.0.size() != 0 {
+            self.0.close().await;
+        }
     }
 
     pub async fn initialize(&self) -> Result<Option<(String, String)>> {

@@ -1,6 +1,52 @@
 use super::*;
-use sqlx::sqlite::SqliteJournalMode;
-use std::{fs, time::Duration};
+use sqlx::sqlite::{SqliteJournalMode, SqlitePoolOptions};
+use std::{fs, sync::Arc, time::Duration};
+use tokio::sync::Notify;
+
+#[tokio::test]
+async fn restore_waits_for_a_connection_returned_during_pool_close() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("pug.db");
+    Accounts::portable(&path, true).await?.close().await;
+
+    // Pause the last writer after SQLx has decided to return it to the pool.
+    let returning = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let gate = (returning.clone(), resume.clone());
+    let options = SqlitePoolOptions::new().after_release(move |_, _| {
+        let (returning, resume) = gate.clone();
+        Box::pin(async move {
+            returning.notify_one();
+            resume.notified().await;
+            Ok(true)
+        })
+    });
+    let db = Accounts::connect(&path, false, options).await?;
+    let definition = r#"{"name":"backup"}"#;
+    sqlx::query("INSERT INTO task (definition) VALUES (?)")
+        .bind(definition)
+        .execute(db.pool())
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        returning.notified().await;
+        // Poll close first so it is waiting for the writer when we release it.
+        tokio::join!(biased; db.close(), async { resume.notify_one() });
+    })
+    .await?;
+
+    Accounts::prepare_backup(&path).await?;
+    assert_eq!(db.pool().size(), 0);
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 1);
+    let copy = tmp.path().join("copy.db");
+    fs::copy(&path, &copy)?;
+    let restored = Accounts::portable(&copy, false).await?;
+    let saved: String = sqlx::query_scalar("SELECT definition FROM task")
+        .fetch_one(restored.pool())
+        .await?;
+    assert_eq!(saved, definition);
+    restored.close().await;
+    Ok(())
+}
 
 #[tokio::test]
 async fn restore_busy_checkpoint_reports_failure_then_keeps_the_latest_commit() -> Result<()> {
