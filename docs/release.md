@@ -12,12 +12,16 @@
 
 发布前按当前配置和数据格式完成[恢复演练](restore.md#恢复演练). 在包含完整源代码和锁文件的提交上创建标签, 例如 `0.1.0`. 版本号采用 `x.y.z` 格式, 每段为无前导零的十进制整数.
 
-工作流通过 [GitHub Actions 队列](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)依次处理发布. 两个架构均通过测试并构建成功后, 工作流核对程序版本和附件大小, 用[发布命令](https://cli.github.com/manual/gh_release_create)自动生成更新说明, 将以下两个可执行文件上传到 Release 草稿后发布.
+工作流通过 [GitHub Actions 队列](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)依次处理发布. 两个架构均通过测试并构建成功后, 工作流核对程序版本和附件大小, 用[发布命令](https://cli.github.com/manual/gh_release_create)自动生成更新说明, 将以下两个压缩包上传到 Release 草稿后发布.
 
-- `pug-linux-amd64`
-- `pug-linux-arm64`
+- `pug-<版本号>-linux-amd64.tar.gz`
+- `pug-<版本号>-linux-arm64.tar.gz`
 
-在 [Releases 页面](https://github.com/mebtte/pug/releases)确认新版本带有 `Immutable` 标记和上述两个附件.
+在 [Releases 页面](https://github.com/mebtte/pug/releases)确认新版本带有 `Immutable` 标记和上述两个附件. 每个包的根目录只有一个可执行文件 `pug`. 在对应架构的 Linux 主机上解压并核对版本. 以 AMD64 版 `0.1.0` 为例, 以下命令应输出 `pug 0.1.0`.
+
+```sh
+tar -xzf pug-0.1.0-linux-amd64.tar.gz && ./pug --version
+```
 
 ## 在线更新
 
@@ -25,11 +29,13 @@
 
 使用 `sudo pug update` 升级到最新正式版, 或使用 `sudo pug update <版本号>` 指定高于本机版本的正式版.
 
-执行升级时请确认目标版本并保持终端连接. Pug 按本机架构选择附件, 下载时校验两个字段.
+执行升级时请确认目标版本并保持终端连接. Pug 按目标版本号和本机架构选择压缩包, 下载时校验 GitHub 提供的两个字段.
 
-- `size` 与下载文件的字节数一致.
-- `digest` 以 `sha256:` 开头, 后面的 64 位十六进制摘要与本地计算的 SHA256 一致.
+- `size` 与压缩包的字节数一致.
+- `digest` 以 `sha256:` 开头, 后面的 64 位十六进制摘要与本地计算的压缩包 SHA256 一致.
 
-两项校验都通过后, Pug 将候选程序从 `/var/cache/pug` 复制到程序所在的文件系统. CLI 执行候选程序的 `--version`, 确认版本号与目标版本一致后, 原子替换 `/usr/local/lib/pug/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
+校验通过后, Pug 检查包内只有根目录下的普通文件 `pug`, 将其解压到 `/var/cache/pug`. 压缩包和解压后的程序大小均须在 1 字节到 256 MiB 之间.
+
+CLI 将候选程序复制到已安装程序所在的文件系统, 执行候选程序的 `--version`. 确认版本号与目标版本一致后, 原子替换 `/usr/local/lib/pug/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
 
 健康检查通过后, 上一版程序和校验信息保存在 `/usr/local/lib/pug/backup`, 供 `sudo pug rollback` 使用. 账号, 配置和数据库独立保存在 `/opt/pug`. 迁移到新主机时, 按[备份和恢复](restore.md)中的步骤执行 `install`.

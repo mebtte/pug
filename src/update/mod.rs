@@ -59,7 +59,7 @@ pub async fn install(
         return Ok(None);
     }
 
-    let asset = assets::select(&update.assets, std::env::consts::ARCH)?;
+    let asset = assets::select(&update.assets, &update.version, std::env::consts::ARCH)?;
     if confirm(&update.version)? {
         apply(root, http, &update.version, Some((client, asset))).await?;
         println!("Updated to Pug {}.", update.version);

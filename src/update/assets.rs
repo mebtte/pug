@@ -1,6 +1,8 @@
-//! Verify the binary against the metadata returned by GitHub for the selected release.
+//! Verify the release archive against GitHub's metadata before decoding it.
 
-use std::{io::Write, os::unix::fs::PermissionsExt, path::Path};
+mod archive;
+
+use std::{io::Write, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use hex::FromHex;
@@ -11,6 +13,8 @@ use tempfile::{NamedTempFile, TempPath};
 
 use super::REPOSITORY;
 
+const MAX_SIZE: u64 = 256 * 1024 * 1024;
+
 #[derive(Debug, Deserialize)]
 pub(super) struct ReleaseAsset {
     name: String,
@@ -19,26 +23,24 @@ pub(super) struct ReleaseAsset {
 }
 
 pub(super) struct Asset {
-    name: &'static str,
+    name: String,
     size: u64,
     sha256: [u8; 32],
 }
 
-pub(super) fn select(assets: &[ReleaseAsset], arch: &str) -> Result<Asset> {
-    let name = match arch {
-        "x86_64" => "pug-linux-amd64",
-        "aarch64" => "pug-linux-arm64",
+pub(super) fn select(assets: &[ReleaseAsset], version: &str, arch: &str) -> Result<Asset> {
+    let arch = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
         _ => bail!("Unsupported CPU architecture"),
     };
+    let name = format!("pug-{version}-linux-{arch}.tar.gz");
     let mut matches = assets.iter().filter(|asset| asset.name == name);
     let asset = matches
         .next()
         .with_context(|| format!("Missing release asset {name}"))?;
     ensure!(matches.next().is_none(), "Duplicate release asset {name}");
-    ensure!(
-        (1..=256 * 1024 * 1024).contains(&asset.size),
-        "Invalid release size"
-    );
+    ensure!((1..=MAX_SIZE).contains(&asset.size), "Invalid release size");
     // GitHub may omit a digest for older uploads. Require a full SHA256 before downloading.
     let digest = asset
         .digest
@@ -84,24 +86,21 @@ pub(super) async fn download(
 
 async fn stage(response: Response, asset: Asset, root: &Path) -> Result<TempPath> {
     let mut response = response.error_for_status()?;
-    let mut output = NamedTempFile::new_in(root)?;
+    let mut archive = tempfile::tempfile_in(root)?;
     let mut digest = Sha256::new();
     let mut size = 0;
     while let Some(chunk) = response.chunk().await? {
         size += chunk.len() as u64;
         ensure!(size <= asset.size, "Update exceeds the release asset size");
         digest.update(&chunk);
-        output.write_all(&chunk)?;
+        archive.write_all(&chunk)?;
     }
     ensure!(size == asset.size, "Incomplete update");
     let sha256: [u8; 32] = digest.finalize().into();
     ensure!(sha256 == asset.sha256, "Update checksum mismatch");
-    output
-        .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o755))?;
-    output.as_file().sync_all()?;
-    // Drop the writable handle before systemd executes the file.
-    Ok(output.into_temp_path())
+
+    let output = NamedTempFile::new_in(root)?;
+    tokio::task::spawn_blocking(move || archive::extract(archive, output)).await?
 }
 
 #[cfg(test)]

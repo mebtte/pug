@@ -66,9 +66,9 @@ sudo pug stop &&
 
 ## 在目标机恢复
 
-准备好 systemd, 系统 D-Bus 和 CA 证书. 选择与创建备份时版本相同的 [Linux 程序](https://github.com/mebtte/pug/releases), 根据目标机架构选择 `pug-linux-amd64` 或 `pug-linux-arm64`, 在备份文件旁命名为 `pug`.
+准备好 systemd, 系统 D-Bus 和 CA 证书. 在 [Releases 页面](https://github.com/mebtte/pug/releases)选择创建备份时使用的版本, 根据目标机架构下载 `pug-<版本号>-linux-amd64.tar.gz` 或 `pug-<版本号>-linux-arm64.tar.gz`. 在备份文件所在目录[解压程序包并核对版本](release.md#发布和验证), 得到可执行文件 `./pug`.
 
-以下命令以 `pug.tar.gz` 为例, 请替换成实际归档路径. 在空的目标目录还原可信的备份. 使用 root 解包, 保留属主及权限. 数据盘可以直接挂载到 `/opt/pug`.
+以下命令中的 `pug.tar.gz` 指数据备份, 请替换成实际备份路径. 在空的目标目录还原可信的备份. 使用 root 解包, 保留属主及权限. 数据盘可以直接挂载到 `/opt/pug`.
 
 ```sh
 sudo mkdir -p /opt
@@ -78,7 +78,6 @@ sudo tar -xzpf pug.tar.gz -C /opt
 **启动前核对目标机的时区和执行环境.** 已启用的任务计划将按目标机本地时间生效, 包括重启主机的计划. 核对 `config.toml` 中的监听 IP, 端口, 代理和任务用户. 根据需要先恢复系统账号, 解释器, 脚本依赖的目录和反向代理. 为已启用的备份任务准备好保存目录并挂载备份盘.
 
 ```sh
-chmod +x ./pug
 sudo ./pug install
 sudo pug status
 ```
@@ -98,7 +97,7 @@ sudo pug status
 
 ## 恢复演练
 
-每次功能变更运行 `make test-restore`. 该命令使用临时目录验证恢复, 涵盖配置, 账号, 会话, 任务增删查改, 运行历史分库, 日志保留期和主机隔离, 重启计划和安装回滚. 升级用例验证候选程序版本错误或执行失败后仍可使用原程序和回滚备份. `make test` 同样运行这些用例.
+每次功能变更运行 `make test-restore`. 该命令使用临时目录验证恢复, 涵盖配置, 账号, 会话, 任务增删查改, 运行历史分库, 日志保留期和主机隔离, 重启计划和安装回滚. 升级用例验证程序包校验失败, 候选程序版本错误或执行失败后仍可使用原程序和回滚备份. `make test` 同样运行这些用例.
 
 涉及安装, 迁移或系统调度时, 在全新的一次性 Linux 虚拟机内运行以下命令. 准备好带 sqlite3 模块的 Python 3.9+, tar, gzip, sha256sum, systemd, D-Bus, CA 证书和目标架构的 Pug 程序.
 

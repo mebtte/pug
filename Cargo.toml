@@ -12,6 +12,7 @@ async-stream = "0.3"
 axum = "0.8"
 axum-extra = { version = "0.12", features = ["cookie"] }
 clap = { version = "4", features = ["derive"] }
+flate2 = "1"
 hex = "0.4"
 ipnet = "2"
 jiff = "0.2"
@@ -27,6 +28,7 @@ serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
 sysinfo = "0.40.5"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["parsing"] }

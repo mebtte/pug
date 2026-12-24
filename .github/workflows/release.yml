@@ -44,13 +44,29 @@ jobs:
         run: |
           cargo test --locked
           cargo build --locked --release
-          [[ "$(target/release/pug --version)" == "pug $PUG_VERSION" ]]
-          target/release/pug --help | grep -q 'check-update'
-          cp target/release/pug pug-linux-${{ matrix.arch }}
+      - name: Package and test Linux archive
+        id: package
+        run: |
+          asset="pug-$PUG_VERSION-linux-${{ matrix.arch }}.tar.gz"
+          [[ -f target/release/pug && ! -L target/release/pug ]]
+          size=$(wc -c < target/release/pug)
+          (( size > 0 && size <= 256 * 1024 * 1024 ))
+          tar --format=ustar -czf "$asset" -C target/release pug
+
+          # Exercise the exact executable users get after unpacking the archive.
+          members=$(tar -tzf "$asset")
+          [[ "$members" == pug ]]
+          check=$(mktemp -d)
+          tar -xzf "$asset" -C "$check"
+          version=$("$check/pug" --version)
+          [[ "$version" == "pug $PUG_VERSION" ]]
+          "$check/pug" --help | grep -q 'check-update'
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pug-linux-${{ matrix.arch }}
-          path: pug-linux-${{ matrix.arch }}
+          name: ${{ steps.package.outputs.asset }}
+          path: ${{ steps.package.outputs.asset }}
+          compression-level: 0
           if-no-files-found: error
 
   publish:
@@ -62,7 +78,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pug-linux-*
+          pattern: pug-${{ env.PUG_VERSION }}-linux-*.tar.gz
           merge-multiple: true
           path: dist
       - name: Publish complete release
@@ -71,8 +87,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Check both binaries against the updater's size limit before publication.
-          assets=(pug-linux-amd64 pug-linux-arm64)
+          # Check both archives against the updater's size limit before publication.
+          assets=("pug-$PUG_VERSION-linux-amd64.tar.gz" "pug-$PUG_VERSION-linux-arm64.tar.gz")
           for asset in "${assets[@]}"; do
             [[ -f "$asset" && ! -L "$asset" ]] || exit 1
             size=$(wc -c < "$asset")
