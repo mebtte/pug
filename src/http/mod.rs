@@ -122,7 +122,8 @@ fn router_with_network(
         .route("/reboot/history", get(reboot::history))
         .route("/system", get(settings::get).put(settings::save))
         .route("/version", get(version))
-        .route("/update", get(updates::check))
+        .route("/update", get(updates::check).post(updates::install))
+        .route("/update/status", get(updates::status))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "接口不存在") })
         .layer(DefaultBodyLimit::max(8192))
         .merge(tasks::routes());

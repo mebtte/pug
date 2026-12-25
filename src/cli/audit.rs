@@ -11,6 +11,7 @@ use crate::{
 };
 
 struct Event {
+    source: &'static str,
     category: Category,
     action: &'static str,
     outcome: Outcome,
@@ -29,19 +30,25 @@ fn event(command: &Command, result: &Result<Option<String>>) -> Option<Event> {
         Command::Backup { .. } => (System, "备份 Pug"),
         Command::Restart => (System, "重启 Pug 服务"),
         Command::Update { .. } | Command::Rollback if matches!(result, Ok(None)) => return None,
-        Command::Update { .. } => (System, "更新 Pug"),
+        Command::Update { .. } | Command::UpdateWorker { .. } => (System, "更新 Pug"),
         Command::Rollback => (System, "回滚 Pug"),
         _ => return None,
     };
     // Only the validated release version may come from the operation itself.
     // Prompt input and command errors can contain credentials.
+    let worker = matches!(command, Command::UpdateWorker { .. });
     let (outcome, detail) = match result {
+        Err(_) if worker => (
+            Outcome::Failure,
+            "在线升级失败, 请查看 pug-update.service 日志".into(),
+        ),
         Err(_) => (Outcome::Failure, "命令执行失败, 请查看终端提示".into()),
         Ok(Some(target)) => (Outcome::Success, format!("Pug {VERSION} -> {target}")),
         Ok(None) if matches!(category, Auth) => (Outcome::Success, "已撤销所有登录会话".into()),
         Ok(None) => (Outcome::Success, format!("Pug {VERSION}")),
     };
     Some(Event {
+        source: if worker { "系统" } else { "命令行" },
         category,
         action,
         outcome,
@@ -73,7 +80,7 @@ async fn write(path: &Path, event: Event) -> Result<()> {
         .bind(format!("file:{}?mode=rw", path.display()))
         .execute(&mut db)
         .await?;
-    Actor::local("命令行")
+    Actor::local(event.source)
         .write(
             &mut db,
             event.category,
@@ -137,6 +144,21 @@ mod tests {
         assert_eq!(rows[1].2, "重置管理员密码");
         assert!(!rows[1].3.contains("secret"));
         Ok(())
+    }
+
+    #[test]
+    fn restore_web_update_logs_the_worker_result_without_terminal_or_private_details() {
+        let worker = Command::UpdateWorker {
+            version: "1.2.3".into(),
+            id: "a".repeat(32),
+        };
+        let success = event(&worker, &Ok(Some("1.2.3".into()))).unwrap();
+        assert_eq!(success.source, "系统");
+        assert_eq!(success.detail, format!("Pug {VERSION} -> 1.2.3"));
+        let failure = event(&worker, &Err(anyhow::anyhow!("secret"))).unwrap();
+        assert!(matches!(failure.outcome, Outcome::Failure));
+        assert!(failure.detail.contains("pug-update.service"));
+        assert!(!failure.detail.contains("secret"));
     }
 
     #[test]

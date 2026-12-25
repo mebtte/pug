@@ -48,7 +48,7 @@ impl FromRequestParts<App> for Session {
             (
                 &Method::GET,
                 "/session" | "/logs" | "/status" | "/status/traffic" | "/tasks" | "/tasks/runs"
-                | "/network" | "/network/wifi" | "/network/history",
+                | "/network" | "/network/wifi" | "/network/history" | "/update/status",
             )
             | (&Method::POST, "/tasks/preview") => state.db.session(&token).await?,
             _ => state.db.renew_session(&token).await?,

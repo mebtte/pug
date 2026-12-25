@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import gzip
+import json
 import os
 from pathlib import Path
 import socket
@@ -26,6 +27,7 @@ PRIVATE = Path("/var/lib/private/pug-task")
 LOCAL = ROOT / "local"
 RUN_DB = LOCAL / "task-runs.db"
 SESSIONS = LOCAL / "sessions.db"
+UPDATE = ROOT / "cache/web-update.json"
 LEGACY = [Path("/usr/local/lib/pug"), Path("/var/cache/pug"), Path("/var/lib/pug")]
 HOST_FILES = [CLI, PROGRAM, ROOT / "backup", ROOT / "cache", UNITS / SERVICE, LOCAL, *LEGACY]
 
@@ -237,6 +239,14 @@ def run_fixture(binary):
     credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
     day = (time.localtime().tm_wday + 3) % 7 + 1
     probe = TaskProbe(port, credentials, day)
+    # Seed a completed job without contacting the release service. The
+    # progress endpoint must read only this host's private cache.
+    version = probe.request("version")
+    updates = version["updatesEnabled"]
+    result = {"id": os.urandom(16).hex(), "version": version["version"], "state": "succeeded"}
+    assert not UPDATE.exists()
+    UPDATE.write_text(json.dumps(result))
+    UPDATE.chmod(0o600)
     logs = LogProbe(probe, RUN_DB)
     # Change only the host-local interval. Keep reconnection disabled throughout
     # the restore drill so the VM retains its current network connections.
@@ -255,6 +265,10 @@ def run_fixture(binary):
     config = defaults.replace(b"\nusers = []\n", b'\nusers = ["root"]\n')
     config_path.write_bytes(config)
     run(CLI, "restart")
+    if updates:
+        assert probe.request("update/status") == {"current": version["version"], "job": result}
+    else:
+        probe.request("update/status", expected=403)
     probe.check_local_run(old_run)
     logs.check_retained()
     run_logs.check_retained()
@@ -264,6 +278,7 @@ def run_fixture(binary):
     assert check_network(probe, profiles) == profiles
     traffic.check(probe)
     run(CLI, "install")
+    assert json.loads(UPDATE.read_text()) == result
     probe.check_local_run(old_run)
     logs.check_retained()
     run_logs.check_retained()
@@ -296,6 +311,7 @@ def run_fixture(binary):
     check_portable()
     for snapshot in (backup.archive, stopped):
         archive = gzip.decompress(snapshot)
+        assert result["id"].encode("ascii") not in archive
         check_archive(probe, archive)
         assert logs.marker.encode("ascii") not in archive
     old_output = probe.output
@@ -321,10 +337,14 @@ def run_fixture(binary):
     traffic = TrafficProbe(RUN_DB)
     for installer in [binary, CLI]:
         run(installer, "install")
+        assert not UPDATE.exists()
         if installer == binary:
             probe.request("session", expected=401)
+            probe.request("update/status", expected=401)
             probe.request("logs", expected=401)
             probe.sign_in()
+            if updates:
+                assert probe.request("update/status") == {"current": version["version"], "job": None}
             logs.check_fresh()
             run_logs.check_fresh()
             logs = LogProbe(probe, RUN_DB)

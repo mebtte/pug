@@ -86,6 +86,9 @@ pub enum Command {
         /// Target version in x.y.z format (default: latest release)
         version: Option<String>,
     },
+    // Invoked by the transient update service after panel confirmation.
+    #[command(hide = true)]
+    UpdateWorker { id: String, version: String },
     /// Restore the previous executable
     Rollback,
 }

@@ -1,10 +1,11 @@
-//! Manual release checks and CLI-only upgrades.
+//! Manual release checks and upgrades from the CLI and the panel worker.
 
 mod assets;
 mod layout;
 mod release;
 mod service;
 mod switch;
+pub(crate) mod web;
 
 use std::{
     io::{self, Write},
@@ -51,6 +52,15 @@ pub async fn install(
     client: &Client,
     http: &Http,
     version: Option<&str>,
+) -> Result<Option<String>> {
+    install_with_confirmation(client, http, version, confirm).await
+}
+
+async fn install_with_confirmation(
+    client: &Client,
+    http: &Http,
+    version: Option<&str>,
+    confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<Option<String>> {
     require_enabled()?;
     ensure!(

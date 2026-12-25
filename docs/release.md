@@ -25,18 +25,23 @@ tar -xzf pug-0.1.0-linux-amd64.tar.gz && ./pug --version
 
 ## 在线更新
 
-升级前请运行 [`sudo pug backup`](restore.md#在源机备份) 并保存生成的归档. 在设置页检查更新或运行 `sudo pug check-update` 时, Pug 从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新正式版, 按三段数字与本机版本比较.
+升级前请执行 [`sudo pug backup`](restore.md#在源机备份) 或运行备份任务, 保存生成的归档. 检查更新时, Pug 从 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新正式版, 按三段数字与本机版本比较.
 
-使用 `sudo pug update` 升级到最新正式版, 或使用 `sudo pug update <版本号>` 指定高于本机版本的正式版.
+- 在 **Web 面板**的"设置"页点击"检查更新". 发现新版本后, 点击"立即升级", 核对当前版本和目标版本, 点击"确认升级". 服务重启时面板会短暂断开, 随后自动重连. 显示升级成功后, 点击"刷新页面"加载新版面板.
+- 在**命令行**使用 `sudo pug check-update` 检查更新, 使用 `sudo pug update` 升级到最新正式版, 或使用 `sudo pug update <版本号>` 指定高于本机版本的正式版. 请确认目标版本并保持终端连接.
 
-执行升级时请确认目标版本并保持终端连接. Pug 按目标版本号和本机架构选择压缩包, 下载时校验 GitHub 提供的两个字段.
+Web 升级由独立的 `pug-update.service` 执行. 离开页面后升级会继续, 重新打开"设置"可查看正在进行的升级. 最近一次 Web 升级状态保存在本机的 `/opt/pug/cache/web-update.json`. 通过"日志"页的"系统"类别查看升级请求和结果, 用 `sudo journalctl -u pug-update.service` 排查失败原因. 需要出站代理时, 在 `/opt/pug/config.toml` 的 `[proxy]` 中配置, 让主服务和升级服务共用相同的代理.
+
+### 校验和回滚
+
+两种方式都按确认的版本号和本机架构选择压缩包, 下载时校验 GitHub 提供的两个字段.
 
 - `size` 与压缩包的字节数一致.
 - `digest` 以 `sha256:` 开头, 后面的 64 位十六进制摘要与本地计算的压缩包 SHA256 一致.
 
 校验通过后, Pug 检查包内只有根目录下的普通文件 `pug`, 将其解压到 `/opt/pug/cache`. 压缩包和解压后的程序大小均须在 1 字节到 256 MiB 之间.
 
-CLI 将候选程序复制到已安装程序所在的文件系统, 执行候选程序的 `--version`. 确认版本号与目标版本一致后, 原子替换 `/opt/pug/bin/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
+Pug 将候选程序复制到已安装程序所在的文件系统, 执行候选程序的 `--version`. 确认版本号与目标版本一致后, 原子替换 `/opt/pug/bin/pug`, 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, 升级程序尝试恢复并启动旧程序.
 
 健康检查通过后, 上一版程序和校验信息保存在 `/opt/pug/backup`, 供 `sudo pug rollback` 使用. 恢复配置和数据时, 按[备份和恢复](restore.md)中的步骤解包升级前生成的归档并执行 `install`.
 

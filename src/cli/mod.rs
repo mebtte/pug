@@ -46,7 +46,10 @@ pub async fn run() -> Result<()> {
         return Ok(());
     }
     let command = Cli::parse().command;
-    if matches!(command, Command::CheckUpdate | Command::Update { .. }) {
+    if matches!(
+        command,
+        Command::CheckUpdate | Command::Update { .. } | Command::UpdateWorker { .. }
+    ) {
         update::require_enabled()?;
     }
     match command {
@@ -68,6 +71,7 @@ pub async fn run() -> Result<()> {
         | Command::ResetUsername
         | Command::ResetPassword
         | Command::Update { .. }
+        | Command::UpdateWorker { .. }
         | Command::Rollback => Some(lock::maintenance()?),
         _ => None,
     };
@@ -170,6 +174,11 @@ async fn execute(command: &Command) -> Result<Option<String>> {
                 result.url,
                 notes
             );
+        }
+        Command::UpdateWorker { id, version } => {
+            let job = update::web::Job::new(id, version)?;
+            install::check_root(Path::new(ROOT))?;
+            return job.run(config()?).await;
         }
         Command::Update { .. } | Command::Rollback => {
             install::check_root(Path::new(ROOT))?;

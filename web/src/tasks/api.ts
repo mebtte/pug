@@ -7,10 +7,7 @@ export type Command =
   | { kind: 'run'; task: Summary; requestId: string }
   | { kind: 'delete'; task: Summary };
 
-export function requestId() {
-  // getRandomValues works for a local HTTP panel as well as secure origins.
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-}
+export { requestId } from '../api/client.ts';
 
 export function uncertain(error: unknown) {
   if (error instanceof ApiError) return [408, 500, 502, 503, 504].includes(error.status);

@@ -4,6 +4,11 @@ import { localPath } from '../shared/path.ts';
 
 let lifetime = new AbortController();
 
+export function requestId() {
+  // getRandomValues works for a local HTTP panel as well as secure origins.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 // Invalidate outstanding responses even when the same administrator signs in again.
 export function replaceSession(client: QueryClient, session: Session | null) {
   void client.cancelQueries({ queryKey: ['session'] });
